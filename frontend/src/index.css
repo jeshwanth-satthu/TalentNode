@@ -1,0 +1,63 @@
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-outfit: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  --color-ink: #171b2e;
+  --color-paper: #f4f5f8;
+  --color-surface: #ffffff;
+  --color-rail: #4a55d6;
+  --color-rail-dark: #1c2140;
+  --color-signal: #7c4dff;
+  --color-slate: #5b6570;
+  --color-border-soft: #e3e4ec;
+
+  --color-band-exceptional: #1e8f5f;
+  --color-band-exceptional-bg: #e9f6ef;
+  --color-band-strong: #2f6fe0;
+  --color-band-strong-bg: #eaf1fd;
+  --color-band-partial: #d98a2b;
+  --color-band-partial-bg: #fbf1e1;
+  --color-band-weak: #d64545;
+  --color-band-weak-bg: #fceaea;
+}
+
+* {
+  border-color: var(--color-border-soft);
+}
+
+html, body, #root {
+  height: 100%;
+}
+
+body {
+  background-color: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background-color: var(--color-signal);
+  color: #ffffff;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+.font-outfit {
+  font-family: var(--font-outfit);
+}
+.font-mono {
+  font-family: var(--font-mono);
+}
+
+/* focus visibility */
+a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+  outline: 2px solid var(--color-signal);
+  outline-offset: 2px;
+}

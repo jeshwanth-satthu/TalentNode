@@ -1,0 +1,156 @@
+import { useEffect, useState } from 'react';
+import { useParams, Link } from 'react-router-dom';
+import { api, ApiError } from '../lib/api';
+import AppShell from '../components/AppShell';
+import Loading from '../components/Loading';
+import EmptyState from '../components/EmptyState';
+import ErrorBanner from '../components/ErrorBanner';
+import StatusPill from '../components/StatusPill';
+import ScoreBadge from '../components/ScoreBadge';
+import { Button } from '../components/Field';
+
+export default function JobDetail() {
+  const { jobId } = useParams();
+  const [job, setJob] = useState(null);
+  const [candidates, setCandidates] = useState(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    setJob(null);
+    setCandidates(null);
+    setError('');
+
+    Promise.all([api.getJob(jobId), api.listCandidates(jobId)])
+      .then(([jobData, candidatesData]) => {
+        if (cancelled) return;
+        setJob(jobData);
+        setCandidates(candidatesData.candidates || []);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err instanceof ApiError ? err.message : 'Could not load this job.');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [jobId]);
+
+  if (error) {
+    return (
+      <AppShell>
+        <ErrorBanner message={error} />
+      </AppShell>
+    );
+  }
+
+  if (!job) {
+    return (
+      <AppShell>
+        <Loading label="Loading job…" />
+      </AppShell>
+    );
+  }
+
+  return (
+    <AppShell>
+      <Link to="/dashboard" className="text-sm text-slate hover:text-ink">← Back to jobs</Link>
+
+      <div className="flex items-start justify-between gap-4 mt-3 mb-8">
+        <div>
+          <div className="flex items-center gap-3">
+            <h1 className="font-display text-2xl font-semibold text-ink">{job.job_title}</h1>
+            <StatusPill status={job.status} />
+          </div>
+          <p className="text-sm text-slate mt-1">
+            {job.seniority_level} · {job.employment_type} · {job.location} · {job.min_experience_years}+ yrs
+          </p>
+        </div>
+        <Link to={`/jobs/${jobId}/candidates/new`}>
+          <Button>+ Add candidate</Button>
+        </Link>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="lg:col-span-1 flex flex-col gap-5">
+          <section className="bg-surface rounded-lg border border-border-soft p-5">
+            <h2 className="text-xs uppercase tracking-wide font-medium text-slate mb-3">Required skills</h2>
+            <div className="flex flex-wrap gap-1.5">
+              {(job.required_skills || []).map((s) => (
+                <span key={s} className="text-xs font-mono px-2 py-1 rounded bg-paper border border-border-soft text-ink">{s}</span>
+              ))}
+            </div>
+          </section>
+
+          {job.preferred_skills?.length > 0 && (
+            <section className="bg-surface rounded-lg border border-border-soft p-5">
+              <h2 className="text-xs uppercase tracking-wide font-medium text-slate mb-3">Preferred skills</h2>
+              <div className="flex flex-wrap gap-1.5">
+                {job.preferred_skills.map((s) => (
+                  <span key={s} className="text-xs font-mono px-2 py-1 rounded bg-paper border border-border-soft text-slate">{s}</span>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <section className="bg-surface rounded-lg border border-border-soft p-5">
+            <h2 className="text-xs uppercase tracking-wide font-medium text-slate mb-3">Responsibilities</h2>
+            <ul className="text-sm text-ink space-y-1.5 list-disc list-inside">
+              {(job.responsibilities || []).map((r, i) => <li key={i}>{r}</li>)}
+            </ul>
+          </section>
+
+          {job.qualifications?.length > 0 && (
+            <section className="bg-surface rounded-lg border border-border-soft p-5">
+              <h2 className="text-xs uppercase tracking-wide font-medium text-slate mb-3">Qualifications</h2>
+              <ul className="text-sm text-ink space-y-1.5 list-disc list-inside">
+                {job.qualifications.map((q, i) => <li key={i}>{q}</li>)}
+              </ul>
+            </section>
+          )}
+        </div>
+
+        <div className="lg:col-span-2">
+          <h2 className="font-display text-lg font-semibold text-ink mb-3">
+            Candidates {candidates && <span className="text-slate font-normal text-sm font-body">({candidates.length}, best match first)</span>}
+          </h2>
+
+          {candidates === null && <Loading label="Loading candidates…" />}
+
+          {candidates && candidates.length === 0 && (
+            <EmptyState
+              title="No candidates yet"
+              description="Upload a resume to run screening and generate interview questions automatically."
+              action={
+                <Link to={`/jobs/${jobId}/candidates/new`}>
+                  <Button>+ Add candidate</Button>
+                </Link>
+              }
+            />
+          )}
+
+          {candidates && candidates.length > 0 && (
+            <div className="bg-surface rounded-lg border border-border-soft divide-y divide-border-soft overflow-hidden">
+              {candidates.map((c) => (
+                <Link
+                  key={c._id}
+                  to={`/candidates/${c._id}`}
+                  className="flex items-center justify-between gap-4 px-5 py-4 hover:bg-paper/60 transition-colors"
+                >
+                  <div className="min-w-0">
+                    <p className="font-medium text-ink truncate">{c.candidate_name}</p>
+                    <p className="text-xs text-slate truncate mt-0.5">{c.candidate_email}</p>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <StatusPill status={c.status} />
+                    <ScoreBadge score={c.match_score} />
+                  </div>
+                </Link>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </AppShell>
+  );
+}
