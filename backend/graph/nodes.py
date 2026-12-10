@@ -15,6 +15,7 @@ from agents.answer_evaluator import evaluate_answers_batch
 from agents.jd_parser import parse_job_description
 from agents.question_generator import generate_interview_questions
 from agents.resume_screener import screen_resume
+from config import get_public_backend_url
 from graph.state import RecruitmentState
 from utils.db import agent_executions_collection, candidates_collection, email_logs_collection
 from utils.llm_factory import get_llm, invoke_json_with_retry
@@ -236,7 +237,7 @@ def interview_scheduling_node(state: RecruitmentState) -> RecruitmentState:
         cand_id = s.get("candidate_id", "")
         schedule = {
             "mode": "ai_voice",
-            "interview_url": f"http://127.0.0.1:5000/interview/{cand_id}" if cand_id else "",
+            "interview_url": f"{get_public_backend_url()}/interview/{cand_id}" if cand_id else "",
             "status": "scheduled",
             "reminder_scheduled": True,
         }

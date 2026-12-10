@@ -117,6 +117,29 @@ docker compose up --build
 - Backend: `http://localhost:5000`
 - Frontend: `http://localhost:5173`
 
+### 4. Production Deployment (Render + Vercel)
+
+#### Backend on Render (`render.yaml`)
+1. Go to [Render](https://render.com) → **New +** → **Web Service** (or **Blueprint** using `render.yaml`).
+2. Connect `jeshwanth-satthu/TalentNode`:
+   - **Root Directory**: `backend`
+   - **Build Command**: `pip install -r requirements.txt`
+   - **Start Command**: `gunicorn app:app --bind 0.0.0.0:$PORT --workers 2 --threads 4 --timeout 120`
+3. Set Environment Variables on Render:
+   - `FLASK_ENV=production`
+   - `FLASK_SECRET_KEY=<random-secret>`
+   - `GOOGLE_API_KEY=<your-gemini-key>`
+   - `MONGO_URI=<your-mongodb-atlas-uri>`
+   - `FRONTEND_URL=https://<your-vercel-app>.vercel.app`
+   - `PUBLIC_BACKEND_URL=https://<your-render-service>.onrender.com`
+
+#### Frontend on Vercel (`frontend/vercel.json`)
+1. Go to [Vercel](https://vercel.com) → **Add New Project** → import `jeshwanth-satthu/TalentNode`.
+2. Set **Root Directory** to `frontend` (Framework Preset: **Vite**).
+3. Add Environment Variable:
+   - `VITE_API_URL=https://<your-render-service>.onrender.com`
+4. Deploy! `frontend/vercel.json` handles SPA client-side routing automatically.
+
 ---
 
 ## Testing

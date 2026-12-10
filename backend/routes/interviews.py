@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from bson import ObjectId
 from flask import Blueprint, jsonify, request
 
+from config import get_public_backend_url
 from agents.email_sender import send_shortlist_email
 from utils.audit import create_notification, log_audit_event
 from utils.auth_helper import get_current_company, require_roles
@@ -74,7 +75,7 @@ def list_interviews():
                 "mode": "ai_voice",
                 "status": "completed" if c.get("status") in {"ai_evaluated", "evaluated", "advanced"} else "scheduled",
                 "scheduled_at": c.get("created_at").isoformat() if hasattr(c.get("created_at"), "isoformat") else "",
-                "interview_url": f"http://127.0.0.1:5000/interview/{cid}",
+                "interview_url": f"{get_public_backend_url()}/interview/{cid}",
                 "feedback": [],
             })
 
@@ -113,7 +114,7 @@ def schedule_interview():
         "scheduled_at": scheduled_at,
         "status": "scheduled",
         "reminder_sent": False,
-        "interview_url": f"http://127.0.0.1:5000/interview/{candidate_id}",
+        "interview_url": f"{get_public_backend_url()}/interview/{candidate_id}",
         "created_at": datetime.now(timezone.utc),
     }
     res = interviews_collection.insert_one(doc)

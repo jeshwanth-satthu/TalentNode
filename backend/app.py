@@ -26,6 +26,7 @@ Run:
     python app.py
 """
 
+import os
 from datetime import timedelta
 from flask import Flask
 from flask_cors import CORS
@@ -47,7 +48,12 @@ app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024  # 10 MB upload limit
 
 # --- CORS ---
-CORS(app)
+allowed_origins = (
+    [o.strip() for o in Config.FRONTEND_URL.split(",") if o.strip()]
+    if Config.FRONTEND_URL and Config.FRONTEND_URL != "*"
+    else "*"
+)
+CORS(app, resources={r"/*": {"origins": allowed_origins}}, supports_credentials=False)
 
 
 @app.after_request
@@ -87,4 +93,5 @@ def health_check():
 
 
 if __name__ == "__main__":
-    app.run(debug=(Config.FLASK_ENV == "development"), port=5000)
+    port = int(os.getenv("PORT", 5000))
+    app.run(host="0.0.0.0", debug=(Config.FLASK_ENV == "development"), port=port)

@@ -58,6 +58,7 @@ from utils.db import (
     organizations_collection,
     users_collection,
 )
+from config import get_public_backend_url
 from utils.auth_helper import get_current_user
 from bson import ObjectId
 
@@ -566,7 +567,7 @@ def login():
                 "candidate_email": cand.get("candidate_email", email),
                 "status": cand_status,
                 "interview_eligible": is_eligible,
-                "redirect_url": f"http://127.0.0.1:5000/interview/{cand_id}" if is_eligible else None,
+                "redirect_url": f"{get_public_backend_url()}/interview/{cand_id}" if is_eligible else None,
             }), 200
 
     return jsonify({"error": "Invalid email or password"}), 401

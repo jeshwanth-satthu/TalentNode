@@ -53,6 +53,7 @@ from utils.db import (
     applications_collection,
 )
 from utils.auth_helper import get_current_company, require_roles
+from config import get_public_backend_url
 from utils.audit import log_audit_event
 
 candidates_bp = Blueprint("candidates", __name__)
@@ -282,7 +283,7 @@ def get_candidate_me():
         "seniority": job.get("seniority", "Senior") if job else "Senior",
         "location": job.get("location", "Remote / Hybrid") if job else "Remote / Hybrid",
     }
-    sc["interview_url"] = f"http://127.0.0.1:5000/interview/{str(cand['_id'])}" if is_eligible else None
+    sc["interview_url"] = f"{get_public_backend_url()}/interview/{str(cand['_id'])}" if is_eligible else None
     return jsonify(sc), 200
 
 
@@ -395,7 +396,7 @@ def upload_candidate_me_resume():
         "seniority": job.get("seniority", "Senior"),
         "location": job.get("location", "Remote / Hybrid"),
     }
-    sc["interview_url"] = f"http://127.0.0.1:5000/interview/{str(updated_cand['_id'])}" if is_eligible else None
+    sc["interview_url"] = f"{get_public_backend_url()}/interview/{str(updated_cand['_id'])}" if is_eligible else None
     return jsonify(sc), 200
 
 
