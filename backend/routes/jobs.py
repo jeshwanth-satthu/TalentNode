@@ -40,10 +40,11 @@ from flask import Blueprint, jsonify, request
 from flask_jwt_extended import jwt_required
 from bson import ObjectId
 
-from agents.jd_parser import parse_job_description
+from agents.jd_parser import parse_job_description, generate_or_improve_jd
 from utils.file_extractor import extract_text_from_file
 from utils.db import jobs_collection
-from utils.auth_helper import get_current_company
+from utils.auth_helper import get_current_company, require_roles
+from utils.audit import log_audit_event
 
 jobs_bp = Blueprint("jobs", __name__)
 
@@ -146,3 +147,97 @@ def get_job(job_id):
         return jsonify(serialize_job(job)), 200
     except Exception:
         return jsonify({"error": "Invalid job ID"}), 400
+
+
+@jobs_bp.route("/jobs/ai-generate", methods=["POST"])
+@require_roles("hr_admin", "recruiter", "hiring_manager")
+def ai_generate_job():
+    """Uses the Job Description Agent to generate a new JD or improve an existing draft."""
+    body = request.get_json(silent=True) or {}
+    prompt = (body.get("prompt") or body.get("jd_text") or "").strip()
+    mode = (body.get("mode") or "generate").strip().lower()
+    if not prompt:
+        return jsonify({"error": "prompt or jd_text is required"}), 400
+    try:
+        generated = generate_or_improve_jd(prompt, mode=mode)
+        return jsonify({"generated_jd": generated}), 200
+    except Exception as e:
+        return jsonify({"error": f"AI JD generation failed: {e}"}), 500
+
+
+@jobs_bp.route("/jobs/<job_id>", methods=["PATCH"])
+@require_roles("hr_admin", "recruiter", "hiring_manager")
+def update_job(job_id):
+    """Updates job metadata, required/preferred skills, experience, or status."""
+    company = get_current_company()
+    if not ObjectId.is_valid(job_id):
+        return jsonify({"error": "Invalid job ID"}), 400
+
+    body = request.get_json(silent=True) or {}
+    allowed_fields = {
+        "job_title",
+        "description",
+        "required_skills",
+        "preferred_skills",
+        "experience_required",
+        "min_experience_years",
+        "seniority_level",
+        "seniority",
+        "location",
+        "employment_type",
+        "status",
+    }
+    updates = {k: v for k, v in body.items() if k in allowed_fields}
+    if not updates:
+        return jsonify({"error": "No valid fields to update"}), 400
+
+    updates["updated_at"] = datetime.now(timezone.utc)
+    res = jobs_collection.update_one(
+        {"_id": ObjectId(job_id), "company_id": company["company_id"]},
+        {"$set": updates},
+    )
+    if res.matched_count == 0:
+        return jsonify({"error": "Job not found"}), 404
+
+    log_audit_event(
+        org_id=company["company_id"],
+        actor_id=company.get("user_id", company["company_id"]),
+        actor_role=company.get("role", "hr_admin"),
+        action="job.updated",
+        resource_type="job",
+        resource_id=job_id,
+        details={"fields": list(updates.keys())},
+    )
+    job = jobs_collection.find_one({"_id": ObjectId(job_id)})
+    return jsonify({"job": serialize_job(job)}), 200
+
+
+@jobs_bp.route("/jobs/<job_id>", methods=["DELETE"])
+@require_roles("hr_admin", "recruiter")
+def delete_job(job_id):
+    """Deletes (or archives if ?archive=true) a job posting scoped to the organization."""
+    company = get_current_company()
+    if not ObjectId.is_valid(job_id):
+        return jsonify({"error": "Invalid job ID"}), 400
+
+    archive = request.args.get("archive", "false").lower() == "true"
+    if archive:
+        res = jobs_collection.update_one(
+            {"_id": ObjectId(job_id), "company_id": company["company_id"]},
+            {"$set": {"status": "closed", "updated_at": datetime.now(timezone.utc)}},
+        )
+    else:
+        res = jobs_collection.delete_one({"_id": ObjectId(job_id), "company_id": company["company_id"]})
+
+    if getattr(res, "matched_count", getattr(res, "deleted_count", 0)) == 0:
+        return jsonify({"error": "Job not found"}), 404
+
+    log_audit_event(
+        org_id=company["company_id"],
+        actor_id=company.get("user_id", company["company_id"]),
+        actor_role=company.get("role", "hr_admin"),
+        action="job.archived" if archive else "job.deleted",
+        resource_type="job",
+        resource_id=job_id,
+    )
+    return jsonify({"message": "Job archived" if archive else "Job deleted"}), 200

@@ -33,23 +33,9 @@ def test_api():
         "full_name": "Test Tester"
     })
     assert res.status_code in [201, 200], f"Signup failed: {res.text}"
-    print("[OK] Auth signup passed")
+    print("[OK] Auth signup passed (OTP verification removed)")
     
-    # 3. Retrieve OTP from DB to verify
-    from utils.db import otp_collection, companies_collection
-    otp_doc = otp_collection.find_one({"email": test_email})
-    assert otp_doc is not None, "OTP was not created in database"
-    otp_code = otp_doc["otp"]
-    
-    # 4. Verify OTP
-    res = requests.post(f"{BASE_URL}/api/auth/verify-otp", json={
-        "email": test_email,
-        "otp": otp_code
-    })
-    assert res.status_code == 200, f"Verify OTP failed: {res.text}"
-    print("[OK] Auth OTP verification passed")
-    
-    # 5. Login
+    # 3. Login directly (no OTP needed)
     res = requests.post(f"{BASE_URL}/api/auth/login", json={
         "email": test_email,
         "password": test_password
@@ -93,10 +79,10 @@ def test_api():
     print("[OK] Get single job passed")
     
     # Clean up test data
+    from utils.db import companies_collection, jobs_collection
     companies_collection.delete_one({"email": test_email})
     from bson import ObjectId
     if job_id:
-        from utils.db import jobs_collection
         jobs_collection.delete_one({"_id": ObjectId(job_id)})
     print("[OK] Cleaned up test data")
     

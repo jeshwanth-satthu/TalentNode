@@ -124,6 +124,54 @@ def parse_job_description(jd_text: str) -> dict:
     return parsed
 
 
+def generate_or_improve_jd(prompt_or_jd: str, mode: str = "generate") -> dict:
+    """
+    Creates a new structured job description from a brief prompt/title or
+    improves an existing job description while extracting essential vs preferred skills.
+    """
+    if not prompt_or_jd or not prompt_or_jd.strip():
+        raise ValueError("prompt_or_jd cannot be empty")
+
+    action_instruction = (
+        "Improve and expand the following draft job description into a clear, inclusive, "
+        "production-ready job posting with well-structured responsibilities, essential_skills, "
+        "and preferred_skills."
+        if mode == "improve"
+        else "Create a complete, inclusive, production-ready job description based on the "
+        "following role brief/requirements."
+    )
+
+    gen_schema = {
+        **JD_SCHEMA_EXAMPLE,
+        "description": "Concise 2-paragraph overview of the role and impact.",
+    }
+
+    gen_prompt = f"""You are a senior technical talent partner.
+{action_instruction}
+
+Return ONLY valid JSON matching this EXACT schema:
+{json.dumps(gen_schema, indent=2)}
+
+Rules:
+- Return ONLY valid JSON. No markdown fences or commentary.
+- Keep language inclusive, bias-free, and focused on job-relevant competencies.
+- Clearly distinguish essential skills (required_skills) from nice-to-have skills (preferred_skills).
+"""
+    messages = [
+        ("system", gen_prompt),
+        ("human", prompt_or_jd),
+    ]
+    response = llm.invoke(messages)
+    cleaned = _strip_code_fences(response.content)
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        retry = llm.invoke(
+            messages + [("assistant", response.content), ("human", "Return ONLY valid JSON.")]
+        )
+        return json.loads(_strip_code_fences(retry.content))
+
+
 # ---------------------------------------------------------------------------
 # 4. LangGraph node wrapper
 # ---------------------------------------------------------------------------

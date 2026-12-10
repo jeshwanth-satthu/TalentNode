@@ -39,14 +39,21 @@ import re
 from datetime import datetime, timezone
 
 from flask import Blueprint, jsonify, request
-from flask_jwt_extended import jwt_required
+from flask_jwt_extended import jwt_required, get_jwt_identity, get_jwt
 from bson import ObjectId
 
 from agents.resume_screener import screen_resume
 from agents.question_generator import generate_interview_questions
 from utils.file_extractor import extract_text_from_file
-from utils.db import jobs_collection, candidates_collection
-from utils.auth_helper import get_current_company
+from utils.db import (
+    jobs_collection,
+    candidates_collection,
+    companies_collection,
+    resumes_collection,
+    applications_collection,
+)
+from utils.auth_helper import get_current_company, require_roles
+from utils.audit import log_audit_event
 
 candidates_bp = Blueprint("candidates", __name__)
 
@@ -107,9 +114,29 @@ def create_candidate(job_id):
     resume_text = extraction["text"]
 
     candidate_name = request.form.get("candidate_name", "").strip()
-    candidate_email = request.form.get("candidate_email", "").strip()
+    candidate_email = request.form.get("candidate_email", "").strip().lower()
     if not candidate_name or not candidate_email:
         return jsonify({"error": "candidate_name and candidate_email are required"}), 400
+
+    # Duplicate resume / candidate detection for this job
+    file_hash = extraction.get("file_hash", "")
+    dup_by_email = candidates_collection.find_one({
+        "company_id": company["company_id"],
+        "job_id": job_id,
+        "candidate_email": candidate_email,
+    })
+    dup_by_hash = resumes_collection.find_one({
+        "org_id": company["company_id"],
+        "job_id": job_id,
+        "file_hash": file_hash,
+    }) if file_hash else None
+
+    if (dup_by_email or dup_by_hash) and request.form.get("allow_duplicate") != "true":
+        return jsonify({
+            "error": "Duplicate application detected for this job (matching email or resume file).",
+            "duplicate": True,
+            "existing_candidate_id": str((dup_by_email or dup_by_hash).get("candidate_id") or (dup_by_email or {}).get("_id", "")),
+        }), 409
 
     # --- Agent 2: Resume Screener ---
     try:
@@ -152,6 +179,18 @@ def create_candidate(job_id):
 
     insert_result = candidates_collection.insert_one(candidate_doc)
 
+    if file_hash:
+        resumes_collection.insert_one({
+            "org_id": company["company_id"],
+            "job_id": job_id,
+            "candidate_id": str(insert_result.inserted_id),
+            "file_name": request.files["file"].filename,
+            "file_hash": file_hash,
+            "file_size": extraction.get("file_size", 0),
+            "extracted_text": resume_text,
+            "uploaded_at": datetime.now(timezone.utc),
+        })
+
     jobs_collection.update_one(
         {"_id": ObjectId(job_id), "company_id": company["company_id"]},
         {"$inc": {"candidates_count": 1}},
@@ -184,6 +223,182 @@ def get_candidates(job_id):
     }), 200
 
 
+@candidates_bp.route("/candidates/me", methods=["GET"])
+@jwt_required()
+def get_candidate_me():
+    """Returns the authenticated candidate's profile, job details, and interview status."""
+    cand_id = get_jwt_identity()
+    claims = get_jwt()
+
+    cand = None
+    if cand_id:
+        try:
+            cand = candidates_collection.find_one({"_id": ObjectId(cand_id)})
+        except Exception:
+            pass
+        if not cand:
+            cand = candidates_collection.find_one({"_id": cand_id})
+
+    if not cand:
+        cand_email = claims.get("candidate_email")
+        if cand_email:
+            cand = candidates_collection.find_one({"candidate_email": cand_email})
+
+    if not cand:
+        return jsonify({"error": "Candidate not found"}), 404
+
+    # Fetch job info
+    job = None
+    job_id = cand.get("job_id")
+    if job_id:
+        try:
+            job = jobs_collection.find_one({"_id": ObjectId(job_id)})
+        except Exception:
+            pass
+        if not job:
+            job = jobs_collection.find_one({"_id": job_id})
+
+    # Fetch company info
+    company = None
+    company_id = cand.get("company_id")
+    if company_id:
+        try:
+            company = companies_collection.find_one({"_id": ObjectId(company_id)})
+        except Exception:
+            pass
+        if not company:
+            company = companies_collection.find_one({"_id": company_id})
+
+    cand_status = (cand.get("status") or "").lower()
+    is_eligible = cand_status in ["interview_ready", "shortlisted"]
+
+    sc = serialize_candidate(cand)
+    sc.pop("password", None)
+    sc["interview_eligible"] = is_eligible
+    sc["job_info"] = {
+        "job_title": job.get("job_title", "Senior Full-Stack Engineer") if job else "Senior Full-Stack Engineer",
+        "company_name": company.get("company_name", "TalentNode Demo Corp") if company else (job.get("company_name", "TalentNode Demo Corp") if job else "TalentNode Demo Corp"),
+        "experience_required": job.get("experience_required", "4+ years") if job else "4+ years",
+        "seniority": job.get("seniority", "Senior") if job else "Senior",
+        "location": job.get("location", "Remote / Hybrid") if job else "Remote / Hybrid",
+    }
+    sc["interview_url"] = f"http://127.0.0.1:5000/interview/{str(cand['_id'])}" if is_eligible else None
+    return jsonify(sc), 200
+
+
+@candidates_bp.route("/candidates/open-jobs", methods=["GET"])
+@jwt_required()
+def get_open_jobs_for_candidate():
+    """Lists active job openings so self-registered candidates can pick a role to apply to."""
+    jobs = list(jobs_collection.find({"status": "active"}).sort("created_at", -1))
+    result = []
+    for j in jobs:
+        result.append({
+            "_id": str(j["_id"]),
+            "job_title": j.get("job_title", "Engineering Role"),
+            "company_id": str(j.get("company_id", "")),
+            "company_name": j.get("company_name", "TalentNode Demo Corp"),
+            "seniority": j.get("seniority", ""),
+            "experience_required": j.get("experience_required", ""),
+            "location": j.get("location", "Remote / Hybrid"),
+            "required_skills": j.get("required_skills", []),
+        })
+    return jsonify({"jobs": result}), 200
+
+
+@candidates_bp.route("/candidates/me/resume", methods=["POST"])
+@jwt_required()
+def upload_candidate_me_resume():
+    """Allows an authenticated candidate to upload their resume against an open job,
+    runs Agent 2 (screening) and Agent 3 (question generation), and updates their profile."""
+    cand_id = get_jwt_identity()
+    claims = get_jwt()
+
+    cand = None
+    if cand_id and ObjectId.is_valid(cand_id):
+        cand = candidates_collection.find_one({"_id": ObjectId(cand_id)})
+    if not cand and claims.get("candidate_email"):
+        cand = candidates_collection.find_one({"candidate_email": claims.get("candidate_email")})
+    if not cand:
+        return jsonify({"error": "Candidate not found"}), 404
+
+    if "file" not in request.files:
+        return jsonify({"error": "Please select a resume file (PDF, DOCX, or TXT)"}), 400
+
+    extraction = extract_text_from_file(request.files["file"])
+    if not extraction["success"]:
+        return jsonify({"error": extraction["message"]}), 400
+    resume_text = extraction["text"]
+
+    job_id = (request.form.get("job_id") or cand.get("job_id") or "65f000000000000000000001").strip()
+    job = None
+    if ObjectId.is_valid(job_id):
+        job = jobs_collection.find_one({"_id": ObjectId(job_id)})
+    if not job:
+        job = jobs_collection.find_one({"status": "active"})
+    if not job:
+        return jsonify({"error": "Selected job opening not found"}), 404
+
+    # --- Agent 2: Resume Screener ---
+    try:
+        screening_result = screen_resume(
+            required_skills=job.get("required_skills", []),
+            resume_text=resume_text,
+            min_experience_years=_parse_min_years(job.get("experience_required")),
+        )
+    except Exception as e:
+        return jsonify({"error": f"Resume screening failed: {e}"}), 500
+
+    # --- Agent 3: Interview Question Generator ---
+    try:
+        interview_questions = generate_interview_questions(
+            job_title=job.get("job_title", ""),
+            matched_skills=screening_result.get("matched_skills", []),
+            missing_skills=screening_result.get("missing_skills", []),
+            reasoning=screening_result.get("reasoning", ""),
+        )
+    except Exception as e:
+        return jsonify({"error": f"Interview question generation failed: {e}"}), 500
+
+    match_score = screening_result.get("match_score") or 0
+    if match_score >= 70:
+        new_status = "interview_ready"
+    elif match_score >= 50:
+        new_status = "screened"
+    else:
+        new_status = "rejected"
+
+    update_fields = {
+        "job_id": str(job["_id"]),
+        "company_id": str(job.get("company_id", cand.get("company_id", ""))),
+        "resume_text": resume_text,
+        "match_score": match_score,
+        "matched_skills": screening_result.get("matched_skills", []),
+        "missing_skills": screening_result.get("missing_skills", []),
+        "recommendation": screening_result.get("recommendation"),
+        "interview_questions": interview_questions,
+        "status": new_status,
+        "updated_at": datetime.now(timezone.utc),
+    }
+
+    candidates_collection.update_one({"_id": cand["_id"]}, {"$set": update_fields})
+    updated_cand = candidates_collection.find_one({"_id": cand["_id"]})
+
+    is_eligible = new_status in ["interview_ready", "shortlisted"]
+    sc = serialize_candidate(updated_cand)
+    sc.pop("password", None)
+    sc["interview_eligible"] = is_eligible
+    sc["job_info"] = {
+        "job_title": job.get("job_title", "Senior Full-Stack Engineer"),
+        "company_name": job.get("company_name", "TalentNode Demo Corp"),
+        "experience_required": job.get("experience_required", "4+ years"),
+        "seniority": job.get("seniority", "Senior"),
+        "location": job.get("location", "Remote / Hybrid"),
+    }
+    sc["interview_url"] = f"http://127.0.0.1:5000/interview/{str(updated_cand['_id'])}" if is_eligible else None
+    return jsonify(sc), 200
+
+
 @candidates_bp.route("/candidates/<candidate_id>", methods=["GET"])
 @jwt_required()
 def get_candidate(candidate_id):
@@ -203,3 +418,277 @@ def get_candidate(candidate_id):
         return jsonify({"error": "Candidate not found"}), 404
 
     return jsonify(serialize_candidate(candidate)), 200
+
+
+@candidates_bp.route("/candidates", methods=["GET"])
+@jwt_required()
+def get_all_candidates():
+    """Lists all candidates across all jobs for this company, enriched
+    with job_title for cross-job pipeline and candidates views."""
+    company = get_current_company()
+
+    candidates = list(candidates_collection.find({
+        "company_id": company["company_id"]
+    }).sort("created_at", -1))
+
+    # Fetch jobs map
+    job_ids = []
+    for c in candidates:
+        jid = c.get("job_id")
+        if jid and ObjectId.is_valid(jid):
+            job_ids.append(ObjectId(jid))
+
+    jobs = list(jobs_collection.find({"_id": {"$in": job_ids}})) if job_ids else []
+    job_map = {str(j["_id"]): j.get("job_title", "") for j in jobs}
+
+    enriched = []
+    for c in candidates:
+        sc = serialize_candidate(c)
+        sc["job_title"] = job_map.get(sc.get("job_id"), "General Opening")
+        enriched.append(sc)
+
+    return jsonify({"candidates": enriched, "total": len(enriched)}), 200
+
+
+@candidates_bp.route("/candidates/<candidate_id>/status", methods=["PATCH"])
+@jwt_required()
+def update_candidate_status(candidate_id):
+    """Updates candidate pipeline status (e.g. screened, interview_ready,
+    evaluated, advanced, rejected) and logs the event to the pipeline audit log."""
+    company = get_current_company()
+    body = request.get_json(silent=True) or {}
+    new_status = body.get("status")
+    next_step = body.get("next_step")
+
+    if not new_status:
+        return jsonify({"error": "status is required"}), 400
+
+    try:
+        candidate = candidates_collection.find_one({
+            "_id": ObjectId(candidate_id),
+            "company_id": company["company_id"],
+        })
+    except Exception:
+        return jsonify({"error": "Invalid candidate ID"}), 400
+
+    if not candidate:
+        return jsonify({"error": "Candidate not found"}), 404
+
+    update_fields = {"status": new_status, "updated_at": datetime.now(timezone.utc)}
+    if next_step is not None:
+        update_fields["next_step"] = next_step
+
+    candidates_collection.update_one(
+        {"_id": ObjectId(candidate_id)},
+        {"$set": update_fields}
+    )
+
+    try:
+        from routes.pipeline import _log_pipeline_event
+        _log_pipeline_event(
+            company_id=company["company_id"],
+            job_id=candidate.get("job_id", ""),
+            candidate_id=candidate_id,
+            agent="pipeline_manager",
+            status="completed",
+            details=f"Status manually moved to '{new_status}' (Next Step: {next_step or 'N/A'})"
+        )
+    except Exception:
+        pass
+
+    candidate.update(update_fields)
+    return jsonify({
+        "message": "Candidate status updated successfully",
+        "candidate": serialize_candidate(candidate)
+    }), 200
+
+
+@candidates_bp.route("/jobs/<job_id>/resumes/bulk", methods=["POST"])
+@require_roles("hr_admin", "recruiter", "hiring_manager")
+def bulk_upload_resumes(job_id):
+    """Uploads and screens multiple resume files for a job in one request,
+    skipping duplicates by SHA-256 hash."""
+    company = get_current_company()
+    if not ObjectId.is_valid(job_id):
+        return jsonify({"error": "Invalid job ID"}), 400
+
+    job = jobs_collection.find_one({"_id": ObjectId(job_id), "company_id": company["company_id"]})
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+
+    files = request.files.getlist("files") or request.files.getlist("file")
+    if not files:
+        return jsonify({"error": "Provide one or more resume files under 'files'"}), 400
+
+    results = []
+    for f in files:
+        extraction = extract_text_from_file(f)
+        if not extraction["success"]:
+            results.append({"file_name": getattr(f, "filename", "unknown"), "status": "failed", "error": extraction["message"]})
+            continue
+
+        file_hash = extraction.get("file_hash", "")
+        if file_hash and resumes_collection.find_one({"org_id": company["company_id"], "job_id": job_id, "file_hash": file_hash}):
+            results.append({"file_name": f.filename, "status": "duplicate_skipped"})
+            continue
+
+        base_name = (f.filename.rsplit(".", 1)[0] if "." in f.filename else f.filename).replace("_", " ").replace("-", " ").strip()
+        cand_name = base_name.title() or "Candidate"
+        cand_email = f"{re.sub(r'[^a-z0-9]+', '.', base_name.lower()).strip('.')}@candidate.local"
+
+        try:
+            screening_result = screen_resume(
+                required_skills=job.get("required_skills", []),
+                resume_text=extraction["text"],
+                min_experience_years=_parse_min_years(job.get("experience_required")),
+            )
+            interview_questions = generate_interview_questions(
+                job_title=job.get("job_title", ""),
+                matched_skills=screening_result.get("matched_skills", []),
+                missing_skills=screening_result.get("missing_skills", []),
+                reasoning=screening_result.get("reasoning", ""),
+            )
+        except Exception as e:
+            results.append({"file_name": f.filename, "status": "failed", "error": str(e)})
+            continue
+
+        cand_doc = {
+            "company_id": company["company_id"],
+            "job_id": job_id,
+            "candidate_name": cand_name,
+            "candidate_email": cand_email,
+            "match_score": screening_result.get("match_score"),
+            "matched_skills": screening_result.get("matched_skills", []),
+            "missing_skills": screening_result.get("missing_skills", []),
+            "recommendation": screening_result.get("recommendation"),
+            "status": "screened",
+            "interview_questions": interview_questions,
+            "email_sent": False,
+            "resume_text": extraction["text"],
+            "created_at": datetime.now(timezone.utc),
+        }
+        ins = candidates_collection.insert_one(cand_doc)
+        resumes_collection.insert_one({
+            "org_id": company["company_id"],
+            "job_id": job_id,
+            "candidate_id": str(ins.inserted_id),
+            "file_name": f.filename,
+            "file_hash": file_hash,
+            "file_size": extraction.get("file_size", 0),
+            "extracted_text": extraction["text"],
+            "uploaded_at": datetime.now(timezone.utc),
+        })
+        jobs_collection.update_one({"_id": ObjectId(job_id)}, {"$inc": {"candidates_count": 1}})
+        results.append({
+            "file_name": f.filename,
+            "status": "screened",
+            "candidate_id": str(ins.inserted_id),
+            "match_score": cand_doc["match_score"],
+        })
+
+    return jsonify({"results": results, "processed": len(results)}), 200
+
+
+@candidates_bp.route("/candidates/<candidate_id>/notes", methods=["PATCH"])
+@require_roles("hr_admin", "recruiter", "hiring_manager")
+def update_candidate_notes(candidate_id):
+    """Updates HR notes and tags on a candidate profile."""
+    company = get_current_company()
+    if not ObjectId.is_valid(candidate_id):
+        return jsonify({"error": "Invalid candidate ID"}), 400
+
+    body = request.get_json(silent=True) or {}
+    updates = {"updated_at": datetime.now(timezone.utc)}
+    if "notes" in body:
+        updates["notes"] = body["notes"]
+    if "tags" in body and isinstance(body["tags"], list):
+        updates["tags"] = [str(t).strip() for t in body["tags"] if str(t).strip()]
+
+    res = candidates_collection.update_one(
+        {"_id": ObjectId(candidate_id), "company_id": company["company_id"]},
+        {"$set": updates},
+    )
+    if res.matched_count == 0:
+        return jsonify({"error": "Candidate not found"}), 404
+
+    updated = candidates_collection.find_one({"_id": ObjectId(candidate_id)})
+    return jsonify({"candidate": serialize_candidate(updated)}), 200
+
+
+@candidates_bp.route("/candidates/<candidate_id>/decision", methods=["PATCH"])
+@require_roles("hr_admin", "recruiter", "hiring_manager")
+def human_override_decision(candidate_id):
+    """Records an explicit human hiring/advancement/rejection decision (overriding AI)."""
+    company = get_current_company()
+    if not ObjectId.is_valid(candidate_id):
+        return jsonify({"error": "Invalid candidate ID"}), 400
+
+    body = request.get_json(silent=True) or {}
+    decision = (body.get("decision") or "").strip().lower()
+    reason = (body.get("reason") or "").strip()
+
+    decision_to_status = {
+        "hire": "advanced",
+        "advance": "advanced",
+        "interview": "interview_ready",
+        "hold": "screened",
+        "reject": "rejected",
+    }
+    if decision not in decision_to_status:
+        return jsonify({"error": "decision must be one of: hire, advance, interview, hold, reject"}), 400
+
+    new_status = decision_to_status[decision]
+    human_decision = {
+        "decision": decision,
+        "reason": reason,
+        "decided_by": company.get("user_id", company["company_id"]),
+        "decided_role": company.get("role", "hr_admin"),
+        "decided_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    res = candidates_collection.update_one(
+        {"_id": ObjectId(candidate_id), "company_id": company["company_id"]},
+        {"$set": {"status": new_status, "human_decision": human_decision, "updated_at": datetime.now(timezone.utc)}},
+    )
+    if res.matched_count == 0:
+        return jsonify({"error": "Candidate not found"}), 404
+
+    log_audit_event(
+        org_id=company["company_id"],
+        actor_id=company.get("user_id", company["company_id"]),
+        actor_role=company.get("role", "hr_admin"),
+        action="candidate.human_decision",
+        resource_type="candidate",
+        resource_id=candidate_id,
+        details=human_decision,
+    )
+    updated = candidates_collection.find_one({"_id": ObjectId(candidate_id)})
+    return jsonify({"candidate": serialize_candidate(updated)}), 200
+
+
+@candidates_bp.route("/candidates/bulk-action", methods=["POST"])
+@require_roles("hr_admin", "recruiter", "hiring_manager")
+def bulk_candidate_action():
+    """Updates status for multiple candidates at once in the Kanban pipeline."""
+    company = get_current_company()
+    body = request.get_json(silent=True) or {}
+    candidate_ids = body.get("candidate_ids") or []
+    new_status = (body.get("status") or "").strip()
+
+    if not candidate_ids or not new_status:
+        return jsonify({"error": "candidate_ids and status are required"}), 400
+
+    obj_ids = [ObjectId(cid) for cid in candidate_ids if ObjectId.is_valid(cid)]
+    res = candidates_collection.update_many(
+        {"_id": {"$in": obj_ids}, "company_id": company["company_id"]},
+        {"$set": {"status": new_status, "updated_at": datetime.now(timezone.utc)}},
+    )
+    log_audit_event(
+        org_id=company["company_id"],
+        actor_id=company.get("user_id", company["company_id"]),
+        actor_role=company.get("role", "hr_admin"),
+        action="candidate.bulk_status_update",
+        resource_type="candidate",
+        details={"count": res.modified_count, "status": new_status},
+    )
+    return jsonify({"updated_count": res.modified_count, "status": new_status}), 200

@@ -13,6 +13,12 @@ import CandidateDetail from './pages/CandidateDetail';
 import LandingPage from './pages/LandingPage';
 import AllCandidates from './pages/AllCandidates';
 import PipelineOverview from './pages/PipelineOverview';
+import CandidatePortal from './pages/CandidatePortal';
+import InterviewsPage from './pages/InterviewsPage';
+import AnalyticsPage from './pages/AnalyticsPage';
+import AssistantPage from './pages/AssistantPage';
+import SettingsPage from './pages/SettingsPage';
+import SuperAdminPage from './pages/SuperAdminPage';
 
 export default function App() {
   return (
@@ -27,6 +33,10 @@ export default function App() {
           <Route path="/verify-otp" element={<VerifyOtp />} />
           <Route path="/login" element={<Login />} />
 
+          {/* Candidate Portal */}
+          <Route path="/portal" element={<ProtectedRoute><CandidatePortal /></ProtectedRoute>} />
+          <Route path="/candidate/portal" element={<Navigate to="/portal" replace />} />
+
           {/* Protected app routes */}
           <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
           <Route path="/jobs/new" element={<ProtectedRoute><CreateJob /></ProtectedRoute>} />
@@ -35,6 +45,11 @@ export default function App() {
           <Route path="/candidates" element={<ProtectedRoute><AllCandidates /></ProtectedRoute>} />
           <Route path="/candidates/:candidateId" element={<ProtectedRoute><CandidateDetail /></ProtectedRoute>} />
           <Route path="/pipeline" element={<ProtectedRoute><PipelineOverview /></ProtectedRoute>} />
+          <Route path="/interviews" element={<ProtectedRoute><InterviewsPage /></ProtectedRoute>} />
+          <Route path="/analytics" element={<ProtectedRoute><AnalyticsPage /></ProtectedRoute>} />
+          <Route path="/assistant" element={<ProtectedRoute><AssistantPage /></ProtectedRoute>} />
+          <Route path="/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
+          <Route path="/admin" element={<ProtectedRoute><SuperAdminPage /></ProtectedRoute>} />
 
           {/* Default */}
           <Route path="*" element={<Navigate to="/" replace />} />

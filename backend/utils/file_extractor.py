@@ -1,73 +1,123 @@
 """
 file_extractor.py
 --------------------
-Job: take an uploaded file (a Werkzeug FileStorage object, from
-request.files) and return its plain text content, regardless of whether it
-was uploaded as a PDF, DOCX, or plain TXT file.
-
-Design decisions:
-- Returns a consistent {"success": bool, "text": str, "message": str} shape
-  no matter which file type was uploaded or what went wrong -- the calling
-  route (create_job() in jobs_routes.py) only ever needs to check
-  extraction["success"] and either use extraction["text"] or return
-  extraction["message"] as the error, without needing to know or care which
-  branch ran internally.
-- File type is detected from the filename's extension, not from the
-  browser-supplied MIME type. Browsers are notoriously inconsistent about
-  what Content-Type they attach to a given file, but the extension the user
-  chose is far more reliable for this kind of routing decision.
-- Errors (corrupt file, unsupported extension, empty extracted text) are all
-  caught and turned into a clean success=False result -- never an uncaught
-  exception bubbling up into the route and turning into a raw 500 with a
-  stack trace the candidate/recruiter would see.
+Extracts plain text from PDF, DOCX, and TXT uploads with size, extension,
+magic-byte validation, and SHA-256 content hashing for duplicate detection.
 """
 
-import os
+import hashlib
 import io
+import os
 
-from pypdf import PdfReader
 from docx import Document
+from pypdf import PdfReader
 
 SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".txt"}
+MAX_UPLOAD_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB
+
+
+def compute_file_hash(raw_bytes: bytes) -> str:
+    """Computes SHA-256 hex digest for duplicate resume detection."""
+    return hashlib.sha256(raw_bytes).hexdigest()
 
 
 def extract_text_from_file(file) -> dict:
     """
-    Extracts plain text from an uploaded file.
-
-    Args:
-        file: a Werkzeug FileStorage object, e.g. request.files["file"].
+    Validates and extracts plain text from an uploaded file.
 
     Returns:
-        {"success": True, "text": "...", "message": ""} on success, or
-        {"success": False, "text": "", "message": "human-readable reason"}
-        on any failure (unsupported type, corrupt file, empty content).
+        {
+            "success": bool,
+            "text": str,
+            "message": str,
+            "file_hash": str,
+            "file_size": int,
+            "extension": str,
+        }
     """
-    if file is None or file.filename == "":
-        return {"success": False, "text": "", "message": "No file was uploaded"}
+    if file is None or not getattr(file, "filename", ""):
+        return {
+            "success": False,
+            "text": "",
+            "message": "No file was uploaded",
+            "file_hash": "",
+            "file_size": 0,
+            "extension": "",
+        }
 
     _, extension = os.path.splitext(file.filename.lower())
-
     if extension not in SUPPORTED_EXTENSIONS:
         return {
             "success": False,
             "text": "",
-            "message": f"Unsupported file type '{extension}'. "
-                       f"Supported types: {', '.join(sorted(SUPPORTED_EXTENSIONS))}",
+            "message": (
+                f"Unsupported file type '{extension}'. "
+                f"Supported types: {', '.join(sorted(SUPPORTED_EXTENSIONS))}"
+            ),
+            "file_hash": "",
+            "file_size": 0,
+            "extension": extension,
         }
+
+    raw_bytes = file.read()
+    file_size = len(raw_bytes)
+    if file_size == 0:
+        return {
+            "success": False,
+            "text": "",
+            "message": f"Uploaded file '{file.filename}' is empty.",
+            "file_hash": "",
+            "file_size": 0,
+            "extension": extension,
+        }
+
+    if file_size > MAX_UPLOAD_SIZE_BYTES:
+        return {
+            "success": False,
+            "text": "",
+            "message": f"File '{file.filename}' exceeds maximum size of 10 MB.",
+            "file_hash": "",
+            "file_size": file_size,
+            "extension": extension,
+        }
+
+    # Basic magic-byte validation to guard against renamed executables/invalid binaries
+    if extension == ".pdf" and not raw_bytes.lstrip().startswith(b"%PDF"):
+        return {
+            "success": False,
+            "text": "",
+            "message": f"File '{file.filename}' does not appear to be a valid PDF.",
+            "file_hash": "",
+            "file_size": file_size,
+            "extension": extension,
+        }
+    if extension == ".docx" and not raw_bytes.startswith(b"PK"):
+        return {
+            "success": False,
+            "text": "",
+            "message": f"File '{file.filename}' does not appear to be a valid DOCX archive.",
+            "file_hash": "",
+            "file_size": file_size,
+            "extension": extension,
+        }
+
+    file_hash = compute_file_hash(raw_bytes)
 
     try:
         if extension == ".pdf":
-            text = _extract_from_pdf(file)
+            text = _extract_from_pdf(raw_bytes)
         elif extension == ".docx":
-            text = _extract_from_docx(file)
-        else:  # .txt
-            text = _extract_from_txt(file)
+            text = _extract_from_docx(raw_bytes)
+        else:
+            text = _extract_from_txt(raw_bytes)
     except Exception as e:
         return {
             "success": False,
             "text": "",
             "message": f"Failed to read '{file.filename}': {e}",
+            "file_hash": file_hash,
+            "file_size": file_size,
+            "extension": extension,
         }
 
     text = text.strip()
@@ -75,27 +125,39 @@ def extract_text_from_file(file) -> dict:
         return {
             "success": False,
             "text": "",
-            "message": f"No readable text found in '{file.filename}'. "
-                       "The file may be empty, corrupt, or a scanned image with no text layer.",
+            "message": (
+                f"No readable text found in '{file.filename}'. "
+                "The file may be empty, corrupt, or a scanned image with no text layer."
+            ),
+            "file_hash": file_hash,
+            "file_size": file_size,
+            "extension": extension,
         }
 
-    return {"success": True, "text": text, "message": ""}
+    return {
+        "success": True,
+        "text": text,
+        "message": "",
+        "file_hash": file_hash,
+        "file_size": file_size,
+        "extension": extension,
+    }
 
 
-def _extract_from_pdf(file) -> str:
-    reader = PdfReader(file)
+def _extract_from_pdf(raw_bytes: bytes) -> str:
+    reader = PdfReader(io.BytesIO(raw_bytes))
     pages_text = [page.extract_text() or "" for page in reader.pages]
     return "\n".join(pages_text)
 
 
-def _extract_from_docx(file) -> str:
-    # python-docx needs a file-like object it can seek on; FileStorage
-    # supports .read(), so wrap it in BytesIO to be safe across versions.
-    document = Document(io.BytesIO(file.read()))
+def _extract_from_docx(raw_bytes: bytes) -> str:
+    document = Document(io.BytesIO(raw_bytes))
     paragraphs_text = [p.text for p in document.paragraphs]
     return "\n".join(paragraphs_text)
 
 
-def _extract_from_txt(file) -> str:
-    raw_bytes = file.read()
-    return raw_bytes.decode("utf-8", errors="replace")
+def _extract_from_txt(raw_bytes: bytes) -> str:
+    try:
+        return raw_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw_bytes.decode("latin-1", errors="replace")

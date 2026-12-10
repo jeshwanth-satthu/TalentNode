@@ -643,6 +643,47 @@ def interview_page(candidate_id):
     """Serves the interview page. No login required -- the candidate_id
     itself (an unguessable ObjectId, from their emailed link) is the access
     credential. All speech happens in the embedded JS above."""
+    try:
+        candidate = candidates_collection.find_one({"_id": ObjectId(candidate_id)})
+    except Exception:
+        candidate = None
+
+    if not candidate:
+        return "<h3>Candidate not found or invalid interview link.</h3>", 404
+
+    status = (candidate.get("status") or "").lower()
+    if status in ["rejected", "closed"]:
+        return render_template_string("""
+        <!DOCTYPE html>
+        <html lang="en">
+        <head>
+          <meta charset="UTF-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1.0">
+          <title>Interview Inactive · TalentNode</title>
+          <style>
+            body { font-family: system-ui, -apple-system, sans-serif; background: #f8fafc; color: #1e293b; display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; padding: 20px; box-sizing: border-box; }
+            .card { background: white; border: 1px solid #e2e8f0; border-radius: 16px; padding: 40px; max-width: 500px; text-align: center; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); }
+            h2 { color: #0f172a; margin-top: 0; font-size: 22px; }
+            p { font-size: 14px; color: #64748b; line-height: 1.6; }
+            .badge { display: inline-block; background: #fee2e2; color: #991b1b; padding: 4px 12px; border-radius: 9999px; font-weight: 600; font-size: 12px; margin-bottom: 16px; border: 1px solid #fecaca; }
+            .notice { background: #f1f5f9; border-radius: 12px; padding: 16px; margin: 20px 0; font-size: 13px; color: #475569; text-align: left; }
+          </style>
+        </head>
+        <body>
+          <div class="card">
+            <span class="badge">Application Concluded</span>
+            <h2>Interview Room Unavailable</h2>
+            <p>This interview session is inactive because the candidate application has been concluded. Interviews are only available for active, shortlisted candidates.</p>
+            <div class="notice">
+              <strong>Application Status:</strong> Concluded / Not Moving Forward<br>
+              <strong>Access:</strong> Closed by Recruiting System
+            </div>
+            <p style="font-size: 12px; color: #94a3b8;">TalentNode Recruiting Platform</p>
+          </div>
+        </body>
+        </html>
+        """), 403
+
     return render_template_string(INTERVIEW_PAGE_TEMPLATE, candidate_id=candidate_id)
 
 
@@ -659,6 +700,10 @@ def get_interview_questions(candidate_id):
 
     if not candidate:
         return jsonify({"error": "Candidate not found"}), 404
+
+    status = (candidate.get("status") or "").lower()
+    if status in ["rejected", "closed"]:
+        return jsonify({"error": "Interview session is inactive. This application has been concluded."}), 403
 
     interview_questions = candidate.get("interview_questions")
     if not interview_questions:

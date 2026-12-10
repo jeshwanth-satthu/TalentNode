@@ -20,7 +20,11 @@ export default function Login() {
     setError('');
     setLoading(true);
     try {
-      await login(email, password);
+      const data = await login(email, password);
+      if (data?.role === 'candidate') {
+        navigate('/portal');
+        return;
+      }
       navigate('/dashboard');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Something went wrong. Please try again.');
@@ -38,9 +42,14 @@ export default function Login() {
             Email verified. You can now log in.
           </p>
         )}
+        {location.search.includes('session_expired') && (
+          <p className="text-xs rounded-md px-3 py-2 bg-amber-50 text-amber-800 border border-amber-200">
+            Your session has expired. Please log in again to continue.
+          </p>
+        )}
         <div>
           <Label htmlFor="email">Email</Label>
-          <Input id="email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="hr@company.com" />
+          <Input id="email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email@company.com or candidate@talentnode.com" />
         </div>
         <div>
           <Label htmlFor="password">Password</Label>

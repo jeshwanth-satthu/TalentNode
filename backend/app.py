@@ -26,6 +26,7 @@ Run:
     python app.py
 """
 
+from datetime import timedelta
 from flask import Flask
 from flask_cors import CORS
 from flask_jwt_extended import JWTManager
@@ -36,19 +37,29 @@ from routes.auth import auth_bp
 from routes.jobs import jobs_bp
 from routes.candidate import candidates_bp
 from routes.pipeline import pipeline_bp
+from routes.org_admin import org_admin_bp
+from routes.workflows import workflows_bp
+from routes.interviews import interviews_bp
+from routes.analytics_assistant import analytics_bp
 from agents.ai_interviewer import interview_bp
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024  # 10 MB upload limit
 
 # --- CORS ---
-# Allows your React frontend (a different origin/port) to actually call
-# this API. For a student project, allowing all origins is simplest; in a
-# real production deployment you'd restrict this to your actual frontend's
-# domain instead of "*".
 CORS(app)
+
+
+@app.after_request
+def add_security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    return response
 
 # --- JWT ---
 app.config["JWT_SECRET_KEY"] = Config.FLASK_SECRET_KEY
+app.config["JWT_ACCESS_TOKEN_EXPIRES"] = timedelta(days=30)
 jwt = JWTManager(app)
 
 # --- Blueprints ---
@@ -60,6 +71,10 @@ app.register_blueprint(auth_bp)
 app.register_blueprint(jobs_bp, url_prefix="/api")
 app.register_blueprint(candidates_bp, url_prefix="/api")
 app.register_blueprint(pipeline_bp, url_prefix="/api")
+app.register_blueprint(org_admin_bp, url_prefix="/api")
+app.register_blueprint(workflows_bp, url_prefix="/api")
+app.register_blueprint(interviews_bp, url_prefix="/api")
+app.register_blueprint(analytics_bp, url_prefix="/api")
 app.register_blueprint(interview_bp)
 
 
