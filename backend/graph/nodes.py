@@ -7,7 +7,7 @@ and human-in-the-loop interrupt gates.
 
 import time
 from datetime import datetime, timezone
-from typing import Any, Callable
+from typing import Any, Callable, cast
 
 from langgraph.types import interrupt
 
@@ -24,7 +24,7 @@ from utils.llm_factory import get_llm, invoke_json_with_retry
 def _run_with_retry_and_log(
     node_name: str,
     state: RecruitmentState,
-    fn: Callable[[RecruitmentState], dict[str, Any]],
+    fn: Callable[[RecruitmentState], RecruitmentState],
     max_retries: int = 2,
 ) -> RecruitmentState:
     """Executes an agent node with retries, latency measurement, and DB audit logging."""
@@ -58,7 +58,11 @@ def _run_with_retry_and_log(
                 "error": None,
                 "created_at": datetime.now(timezone.utc),
             })
-            return {**state, **updates, "execution_log": logs, "error": None}
+            merged: dict[str, Any] = dict(state)
+            merged.update(updates)
+            merged["execution_log"] = logs
+            merged["error"] = None
+            return cast(RecruitmentState, merged)
         except Exception as e:
             last_error = str(e)
             latency_ms = int((time.perf_counter() - t0) * 1000)
