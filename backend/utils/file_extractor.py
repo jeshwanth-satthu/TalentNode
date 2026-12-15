@@ -152,8 +152,13 @@ def _extract_from_pdf(raw_bytes: bytes) -> str:
 
 def _extract_from_docx(raw_bytes: bytes) -> str:
     document = Document(io.BytesIO(raw_bytes))
-    paragraphs_text = [p.text for p in document.paragraphs]
-    return "\n".join(paragraphs_text)
+    parts = [p.text for p in document.paragraphs if p.text and p.text.strip()]
+    for table in document.tables:
+        for row in table.rows:
+            row_cells = [cell.text.strip() for cell in row.cells if cell.text and cell.text.strip()]
+            if row_cells:
+                parts.append(" | ".join(row_cells))
+    return "\n".join(parts)
 
 
 def _extract_from_txt(raw_bytes: bytes) -> str:

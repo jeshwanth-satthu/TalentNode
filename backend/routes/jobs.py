@@ -59,7 +59,7 @@ def serialize_job(job: dict) -> dict:
 
 
 @jobs_bp.route("/jobs", methods=["POST"])
-@jwt_required()
+@require_roles("hr_admin", "recruiter", "hiring_manager")
 def create_job():
     company = get_current_company()  # get the current company from the JWT token
     jd_text = None
@@ -134,7 +134,7 @@ def create_job():
 
 
 @jobs_bp.route("/jobs", methods=["GET"])
-@jwt_required()
+@require_roles("hr_admin", "recruiter", "hiring_manager")
 def get_jobs():
     # FIX #1: this route lists ALL of a company's jobs -- it never took a
     # job_id in the first place, since "/jobs" (no <job_id> in the URL)
@@ -150,7 +150,7 @@ def get_jobs():
 
 
 @jobs_bp.route("/jobs/<job_id>", methods=["GET"])
-@jwt_required()
+@require_roles("hr_admin", "recruiter", "hiring_manager")
 def get_job(job_id):
     company = get_current_company()  # get the current company from the JWT token
     try:

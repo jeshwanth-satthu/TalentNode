@@ -7,9 +7,10 @@ and human-in-the-loop interrupt gates.
 
 from typing import Any, Optional
 
-from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
+
+from graph.checkpointer import MongoCheckpointSaver
 
 from graph.nodes import (
     candidate_matching_node,
@@ -25,7 +26,7 @@ from graph.nodes import (
 )
 from graph.state import RecruitmentState
 
-_checkpointer = MemorySaver()
+_checkpointer = MongoCheckpointSaver()
 
 
 def _route_after_screening(state: RecruitmentState) -> str:
@@ -79,6 +80,12 @@ def _build_screening_graph():
     return builder.compile(checkpointer=_checkpointer)
 
 
+def _route_after_final_decision(state: RecruitmentState) -> str:
+    if state.get("final_human_decision") in {"hire", "reject"}:
+        return "communication_draft"
+    return END
+
+
 def _build_evaluation_graph():
     builder = StateGraph(RecruitmentState)
     builder.add_node("feedback_analysis", feedback_analysis_node)
@@ -89,7 +96,14 @@ def _build_evaluation_graph():
     builder.add_edge(START, "feedback_analysis")
     builder.add_edge("feedback_analysis", "hr_decision_support")
     builder.add_edge("hr_decision_support", "final_human_decision_gate")
-    builder.add_edge("final_human_decision_gate", "communication_draft")
+    builder.add_conditional_edges(
+        "final_human_decision_gate",
+        _route_after_final_decision,
+        {
+            "communication_draft": "communication_draft",
+            END: END,
+        },
+    )
     builder.add_edge("communication_draft", END)
 
     return builder.compile(checkpointer=_checkpointer)

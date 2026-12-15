@@ -20,22 +20,16 @@ import json
 import re
 from typing import TypedDict, Optional
 
-from langchain_google_genai import ChatGoogleGenerativeAI
 from dotenv import load_dotenv
+from utils.llm_factory import get_llm
 
 load_dotenv()
 
 # ---------------------------------------------------------------------------
-# 1. Model setup
+# 1. Model setup (via centralized llm_factory)
 # ---------------------------------------------------------------------------
 
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
-
-llm = ChatGoogleGenerativeAI(
-    model=GEMINI_MODEL,
-    temperature=0.1,          # low temp -> consistent, near-deterministic extraction
-    google_api_key=os.getenv("GOOGLE_API_KEY"),
-)
+llm = get_llm(temperature=0.1)
 
 # ---------------------------------------------------------------------------
 # 2. The exact schema, shown inline in the prompt (not described in prose)

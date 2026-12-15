@@ -389,7 +389,15 @@ INTERVIEW_PAGE_TEMPLATE = """
       </div>
     </div>
 
-    <p class="footnote">Powered by your browser's built-in speech recognition — works best in Chrome.</p>
+    <div id="fallbackBox" style="display:none; margin-top: 16px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px;">
+      <p style="font-size: 12px; font-weight: 600; color: #334155; margin: 0 0 8px 0;">Type or edit your answer (text fallback):</p>
+      <textarea id="fallbackInput" rows="3" style="width: 100%; border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px; font-family: inherit; font-size: 13px;" placeholder="Type your response here..."></textarea>
+      <div style="display: flex; gap: 8px; margin-top: 8px; justify-content: flex-end;">
+        <button id="submitAnswerBtn" type="button" style="background: #0f766e; color: white; border: none; border-radius: 8px; padding: 8px 14px; font-size: 12px; font-weight: 600; cursor: pointer;">Submit Answer</button>
+      </div>
+    </div>
+
+    <p class="footnote">Powered by Web Speech API with text fallback if voice capture is unavailable.</p>
   </div>
 
 <script>
@@ -410,6 +418,9 @@ const volumeBarFillEl = document.getElementById("volumeBarFill");
 
 const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
 const supported = Boolean(SpeechRecognitionCtor) && Boolean(window.speechSynthesis);
+const fallbackBoxEl = document.getElementById("fallbackBox");
+const fallbackInputEl = document.getElementById("fallbackInput");
+const submitAnswerBtn = document.getElementById("submitAnswerBtn");
 
 // --- Live mic volume meter -------------------------------------------------
 // Purely visual: reads amplitude off a parallel getUserMedia stream via the
@@ -503,13 +514,42 @@ function updateProgress(index, total) {
 }
 
 function speakText(text) {
-  return new Promise((resolve, reject) => {
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.rate = 1.0;
-    utterance.pitch = 1.0;
-    utterance.onend = () => resolve();
-    utterance.onerror = (e) => reject(e.error || new Error("TTS failed"));
-    window.speechSynthesis.speak(utterance);
+  if (!window.speechSynthesis) return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (!settled) {
+        settled = true;
+        resolve();
+      }
+    };
+    const safetyTimer = setTimeout(done, Math.max(4000, text.length * 85));
+    try {
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.rate = 1.0;
+      utterance.pitch = 1.0;
+      utterance.onend = () => { clearTimeout(safetyTimer); done(); };
+      utterance.onerror = () => { clearTimeout(safetyTimer); done(); };
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      clearTimeout(safetyTimer);
+      done();
+    }
+  });
+}
+
+function waitForManualAnswer(initialText = "") {
+  return new Promise((resolve) => {
+    fallbackInputEl.value = initialText;
+    fallbackBoxEl.style.display = "block";
+    fallbackInputEl.focus();
+    const handler = () => {
+      const val = fallbackInputEl.value.trim() || "(no response provided)";
+      fallbackBoxEl.style.display = "none";
+      submitAnswerBtn.removeEventListener("click", handler);
+      resolve(val);
+    };
+    submitAnswerBtn.addEventListener("click", handler);
   });
 }
 
@@ -592,24 +632,43 @@ async function runInterview() {
     updateProgress(i, questions.length);
     questionEl.textContent = question;
 
+    let answerText = "";
+    let answerType = "speech";
     try {
       setStatus("Reading question aloud…", "speaking");
       await speakText(question);
 
-      setStatus("Listening for your answer…", "listening");
-      const answerText = await listenForAnswer();
-
-      collected.push({ question, answer_text: answerText || "(no response captured)", answer_type: "speech" });
+      if (SpeechRecognitionCtor) {
+        setStatus("Listening for your answer…", "listening");
+        answerText = await listenForAnswer();
+      }
+      if (!answerText) {
+        setStatus("Type your answer below and click Submit Answer.", "");
+        answerType = "text";
+        answerText = await waitForManualAnswer();
+      }
     } catch (err) {
-      collected.push({ question, answer_text: "(error capturing response)", answer_type: "speech" });
+      setStatus("Speech capture unavailable — type your answer below.", "");
+      answerType = "text";
+      answerText = await waitForManualAnswer();
     }
+
+    collected.push({ question, answer_text: answerText, answer_type: answerType });
 
     const item = document.createElement("div");
     item.className = "transcript-item";
-    item.innerHTML =
-      `<span class="q-label">Q${i + 1}</span>` +
-      `<div class="q-text">${question}</div>` +
-      `<div class="a-text">${collected[i].answer_text}</div>`;
+    const qLabel = document.createElement("span");
+    qLabel.className = "q-label";
+    qLabel.textContent = `Q${i + 1}`;
+    const qText = document.createElement("div");
+    qText.className = "q-text";
+    qText.textContent = question;
+    const aText = document.createElement("div");
+    aText.className = "a-text";
+    aText.textContent = collected[i].answer_text;
+    item.appendChild(qLabel);
+    item.appendChild(qText);
+    item.appendChild(aText);
     transcriptEl.appendChild(item);
   }
 
@@ -627,9 +686,7 @@ async function runInterview() {
   }
 }
 
-if (supported) {
-  startBtn.addEventListener("click", runInterview);
-}
+startBtn.addEventListener("click", runInterview);
 </script>
 </body>
 </html>
@@ -701,6 +758,12 @@ def get_interview_questions(candidate_id):
     if not candidate:
         return jsonify({"error": "Candidate not found"}), 404
 
+    cand_status = (candidate.get("status") or "").lower()
+    if cand_status in ["rejected", "closed"]:
+        return jsonify({"error": "Interview session is inactive. This application has been concluded."}), 403
+    if cand_status in ["ai_evaluated", "evaluated", "advanced"] or candidate.get("answer_evaluations"):
+        return jsonify({"error": "Interview has already been submitted and evaluated."}), 409
+
     status = (candidate.get("status") or "").lower()
     if status in ["rejected", "closed"]:
         return jsonify({"error": "Interview session is inactive. This application has been concluded."}), 403
@@ -738,6 +801,12 @@ def complete_interview(candidate_id):
 
     if not candidate:
         return jsonify({"error": "Candidate not found"}), 404
+
+    cand_status = (candidate.get("status") or "").lower()
+    if cand_status in ["rejected", "closed"]:
+        return jsonify({"error": "Interview session is inactive. This application has been concluded."}), 403
+    if cand_status in ["ai_evaluated", "evaluated", "advanced"] or candidate.get("answer_evaluations"):
+        return jsonify({"error": "Interview has already been submitted and evaluated."}), 409
 
     job = jobs_collection.find_one({
         "_id": ObjectId(candidate["job_id"]),

@@ -18,6 +18,7 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from datetime import datetime, timezone
+import bcrypt
 from bson import ObjectId
 from app import app
 from utils.db import candidates_collection, jobs_collection
@@ -42,6 +43,7 @@ class TalentNodePlatformTests(unittest.TestCase):
                 "created_at": datetime.now(timezone.utc),
             })
 
+        cand_pw = bcrypt.hashpw(b"Candidate123!", bcrypt.gensalt()).decode("utf-8")
         test_cands = [
             {
                 "_id": ObjectId("65f000000000000000000012"),
@@ -49,6 +51,7 @@ class TalentNodePlatformTests(unittest.TestCase):
                 "job_id": str(demo_job_id),
                 "candidate_name": "Arjun Sharma",
                 "candidate_email": "arjun.sharma@example.com",
+                "password": cand_pw,
                 "resume_text": "Senior Python Developer with 6+ years experience in FastAPI, React, Docker, and SQL.",
                 "match_score": 94,
                 "matched_skills": ["Python", "FastAPI", "React"],
@@ -63,6 +66,7 @@ class TalentNodePlatformTests(unittest.TestCase):
                 "job_id": str(demo_job_id),
                 "candidate_name": "Rahul Verma",
                 "candidate_email": "rahul.verma@example.com",
+                "password": cand_pw,
                 "match_score": 24,
                 "matched_skills": ["HTML"],
                 "missing_skills": ["Python"],
@@ -99,17 +103,27 @@ class TalentNodePlatformTests(unittest.TestCase):
         self.assertEqual(r2.status_code, 200)
         self.assertIn("total_organizations", r2.get_json())
 
-        # Candidate cannot access recruiter analytics
+        # Candidate cannot access recruiter analytics or recruiter endpoints
         r3 = self.client.get("/api/analytics/overview", headers={"Authorization": f"Bearer {cand['access_token']}"})
         self.assertEqual(r3.status_code, 403)
+        r4 = self.client.get("/api/candidates", headers={"Authorization": f"Bearer {cand['access_token']}"})
+        self.assertEqual(r4.status_code, 403)
+        r5 = self.client.post("/api/jobs", json={"jd_text": "Python dev"}, headers={"Authorization": f"Bearer {cand['access_token']}"})
+        self.assertEqual(r5.status_code, 403)
 
-    def test_03_rejected_candidate_blocked_from_interview(self):
+        # Backdoor password must be rejected
+        bad_login = self.client.post("/api/auth/login", json={"email": "arjun.sharma@example.com", "password": "Password123!"})
+        self.assertEqual(bad_login.status_code, 401)
+
+    def test_03_rejected_candidate_and_replay_blocked_from_interview(self):
         rahul = self._login("rahul.verma@example.com", "Candidate123!")
         self.assertFalse(rahul["interview_eligible"])
         r = self.client.get(f"/interview/{rahul['candidate_id']}")
         self.assertEqual(r.status_code, 403)
         rq = self.client.get(f"/api/interview/{rahul['candidate_id']}/questions")
         self.assertEqual(rq.status_code, 403)
+        rc = self.client.post(f"/api/interview/{rahul['candidate_id']}/complete", json={"qa_pairs": [{"question": "q", "answer_text": "a", "answer_type": "text"}]})
+        self.assertEqual(rc.status_code, 403)
 
     def test_04_file_validation_security(self):
         # Unsupported extension

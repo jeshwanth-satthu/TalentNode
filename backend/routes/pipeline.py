@@ -50,8 +50,8 @@ from bson import ObjectId
 from agents.answer_evaluator import evaluate_answers_batch
 from agents.scheduler import decide_next_step, schedule_next_step, generate_next_step_email
 from agents.email_sender import send_shortlist_email
-from utils.db import jobs_collection, candidates_collection, pipeline_collection
-from utils.auth_helper import get_current_company
+from utils.db import jobs_collection, candidates_collection, pipeline_collection, email_logs_collection
+from utils.auth_helper import get_current_company, require_roles
 
 pipeline_bp = Blueprint("pipeline", __name__)
 
@@ -199,27 +199,41 @@ def run_evaluation_and_scheduling(candidate: dict, job: dict, qa_pairs: list) ->
             job_title=job.get("job_title"),
         )
 
-        send_shortlist_email(
-            to_email=candidate["candidate_email"],
-            subject=email_content["subject"],
-            body=email_content["body"],
-            company_name=company_name,
-        )
+        # Enforce HITL: store email as a draft in email_logs for explicit HR approval
+        # instead of auto-sending rejection/status emails.
+        email_logs_collection.insert_one({
+            "org_id": company_id,
+            "application_id": candidate_id,
+            "recipient": candidate["candidate_email"],
+            "template_type": "post_interview_update",
+            "subject": email_content["subject"],
+            "body": email_content["body"],
+            "status": "draft",
+            "approved_by": None,
+            "sent_at": None,
+            "created_at": datetime.now(timezone.utc),
+        })
     except Exception as e:
         _log_pipeline_event(company_id, job_id, candidate_id, "agent7_scheduler", "failed", str(e))
         raise
 
     _log_pipeline_event(company_id, job_id, candidate_id, "agent7_scheduler",
-                         "completed", f"next_step={next_step}")
+                         "completed", f"advisory_next_step={next_step}")
 
-    final_status = "rejected" if next_step == "Reject" else "advanced"
+    # Enforce HITL: never autonomously reject or finalize hiring; keep at ai_evaluated awaiting human decision.
     candidates_collection.update_one(
         {"_id": ObjectId(candidate_id), "company_id": company_id},
         {"$set": {
-            "status": final_status,
-            "next_step": next_step,
+            "status": "ai_evaluated",
+            "advisory_next_step": next_step,
+            "decision_report": {
+                "average_interview_score": avg_score,
+                "overall_recommendation": overall_recommendation,
+                "advisory_next_step": next_step,
+                "requires_human_decision": True,
+            },
             "scheduling": scheduling_record,
-            "email_sent": True,
+            "email_sent": False,
         }},
     )
 
@@ -227,14 +241,15 @@ def run_evaluation_and_scheduling(candidate: dict, job: dict, qa_pairs: list) ->
         "candidate_id": candidate_id,
         "average_interview_score": avg_score,
         "overall_recommendation": overall_recommendation,
-        "next_step": next_step,
+        "advisory_next_step": next_step,
+        "requires_human_decision": True,
         "scheduling": scheduling_record,
-        "email_content": email_content,
+        "email_draft": email_content,
     }
 
 
 @pipeline_bp.route("/candidates/<candidate_id>/complete-interview", methods=["POST"])
-@jwt_required()
+@require_roles("hr_admin", "recruiter", "hiring_manager")
 def complete_interview(candidate_id):
     """
     Company-facing, JWT-protected entry point for the same orchestration
@@ -280,7 +295,7 @@ def complete_interview(candidate_id):
 
 
 @pipeline_bp.route("/candidates/<candidate_id>/pipeline-log", methods=["GET"])
-@jwt_required()
+@require_roles("hr_admin", "recruiter", "hiring_manager")
 def get_pipeline_log(candidate_id):
     """Returns the audit trail for one candidate -- every agent that ran,
     in order, with status and details. Useful for debugging a candidate

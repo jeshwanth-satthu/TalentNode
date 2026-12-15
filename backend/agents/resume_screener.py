@@ -28,22 +28,16 @@ import json
 import re
 from typing import TypedDict, Optional, List
 
-from langchain_google_genai import ChatGoogleGenerativeAI
 from dotenv import load_dotenv
+from utils.llm_factory import get_llm
 
 load_dotenv()
 
 # ---------------------------------------------------------------------------
-# 1. Model setup
+# 1. Model setup (via centralized llm_factory)
 # ---------------------------------------------------------------------------
 
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
-
-llm = ChatGoogleGenerativeAI(
-    model=GEMINI_MODEL,
-    temperature=0.1,          # low temp -> stable, comparable scores across resumes
-    google_api_key=os.getenv("GOOGLE_API_KEY"),
-)
+llm = get_llm(temperature=0.1)
 
 # ---------------------------------------------------------------------------
 # 2. Exact output schema, shown inline (same technique as Agent 1)
@@ -52,8 +46,12 @@ llm = ChatGoogleGenerativeAI(
 SCREENER_SCHEMA_EXAMPLE = {
     "match_score": 82,
     "matched_skills": ["Python", "PostgreSQL"],
+    "preferred_skills_matched": ["Docker"],
     "missing_skills": ["Kubernetes"],
     "experience_match": "Meets minimum experience requirement",
+    "evidence_quotes": [
+        "Built REST microservices in Python and PostgreSQL for 4 years at Acme"
+    ],
     "reasoning": "Candidate has strong backend experience aligned with the role, "
                  "lacking only container orchestration exposure.",
     "recommendation": "Strong candidate - proceed to interview",

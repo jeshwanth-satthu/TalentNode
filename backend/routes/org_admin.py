@@ -291,9 +291,15 @@ def get_notifications():
 @org_admin_bp.route("/notifications/<notif_id>/read", methods=["PATCH"])
 @jwt_required()
 def mark_notification_read(notif_id):
+    user = get_current_user()
     if not ObjectId.is_valid(notif_id):
         return jsonify({"error": "Invalid notification ID"}), 400
-    notifications_collection.update_one({"_id": ObjectId(notif_id)}, {"$set": {"is_read": True}})
+    res = notifications_collection.update_one(
+        {"_id": ObjectId(notif_id), "$or": [{"user_id": user["user_id"]}, {"org_id": user["org_id"]}]},
+        {"$set": {"is_read": True}},
+    )
+    if res.matched_count == 0:
+        return jsonify({"error": "Notification not found"}), 404
     return jsonify({"status": "ok"}), 200
 
 

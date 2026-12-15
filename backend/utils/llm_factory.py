@@ -31,7 +31,7 @@ def get_llm(temperature: float = 0.1, model_override: Optional[str] = None):
 
     from langchain_google_genai import ChatGoogleGenerativeAI
 
-    model = model_override or os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
+    model = model_override or os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
     return ChatGoogleGenerativeAI(
         model=model,
         temperature=temperature,

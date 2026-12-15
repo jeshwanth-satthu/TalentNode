@@ -139,7 +139,10 @@ def candidate_matching_node(state: RecruitmentState) -> RecruitmentState:
     def _exec(s: RecruitmentState):
         req_skills = s.get("required_skills") or []
         resume_text = s.get("resume_text") or ""
-        min_years = s.get("min_experience_years")
+        parsed_resume = s.get("parsed_resume") or {}
+        if parsed_resume.get("skills"):
+            resume_text = f"Extracted Skills: {', '.join(parsed_resume['skills'])}\n\n{resume_text}"
+        min_years = s.get("min_experience_years") or parsed_resume.get("estimated_years_experience")
         result = screen_resume(
             required_skills=req_skills,
             resume_text=resume_text,
@@ -150,8 +153,10 @@ def candidate_matching_node(state: RecruitmentState) -> RecruitmentState:
         match_report = {
             "match_score": result.get("match_score", 0),
             "matched_skills": matched,
+            "preferred_skills_matched": result.get("preferred_skills_matched", []),
             "missing_skills": missing,
             "experience_match": result.get("experience_match", ""),
+            "evidence_quotes": result.get("evidence_quotes", []),
             "evidence": result.get("reasoning", ""),
             "skill_gaps": missing,
             "recommendation": result.get("recommendation", ""),

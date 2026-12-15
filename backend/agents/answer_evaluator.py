@@ -191,34 +191,34 @@ def evaluate_answer(
 def evaluate_answers_batch(
     qa_pairs: List[dict],
     job_title: Optional[str] = None,
-    seconds_between_calls: float = 13.0,
+    seconds_between_calls: float = 0.5,
 ) -> List[dict]:
     """
-    Convenience helper for evaluating a full interview's worth of answers at once.
-
-    Args:
-        qa_pairs: list of dicts, each with keys "question", "answer_text", "answer_type".
-        job_title: optional, passed through to every evaluate_answer() call.
-        seconds_between_calls: pause between each Gemini call. Defaults to 13s,
-            which keeps you under the free tier's 5-requests-per-minute cap
-            (60s / 5 = 12s minimum spacing; 13s gives a small safety margin).
-            Set to 0 if you're on a paid tier with a higher rate limit.
-
-    Returns:
-        List of evaluation dicts, one per input pair, in the same order.
+    Evaluates a full interview's answers with exponential backoff on 429 rate-limit errors.
     """
     results = []
     for i, pair in enumerate(qa_pairs):
-        result = evaluate_answer(
-            question=pair["question"],
-            answer_text=pair["answer_text"],
-            answer_type=pair["answer_type"],
-            job_title=job_title,
-        )
-        results.append(result)
+        last_err = None
+        for attempt in range(3):
+            try:
+                result = evaluate_answer(
+                    question=pair["question"],
+                    answer_text=pair["answer_text"],
+                    answer_type=pair.get("answer_type", "speech"),
+                    job_title=job_title,
+                )
+                results.append(result)
+                last_err = None
+                break
+            except Exception as e:
+                last_err = e
+                if "429" in str(e) or "rate" in str(e).lower() or "quota" in str(e).lower():
+                    time.sleep(2 ** (attempt + 1))
+                else:
+                    raise
+        if last_err is not None:
+            raise last_err
 
-        # Pause after every call except the last one -- no point waiting
-        # after the final answer is evaluated.
         if seconds_between_calls > 0 and i < len(qa_pairs) - 1:
             time.sleep(seconds_between_calls)
 

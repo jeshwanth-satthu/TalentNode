@@ -14,6 +14,8 @@ try:
     db = client[Config.DB_NAME]
     print(f"[INFO] Connected to MongoDB: {Config.DB_NAME}")
 except Exception as e:
+    if str(Config.FLASK_ENV).lower() == "production":
+        raise RuntimeError(f"MongoDB connection failed in production: {e}") from e
     import mongomock
     print(f"[WARN] MongoDB Atlas connection failed ({e}). Falling back to in-memory mongomock.")
     client = mongomock.MongoClient()

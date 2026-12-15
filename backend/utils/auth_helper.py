@@ -86,38 +86,39 @@ def require_roles(*allowed_roles):
 def get_current_company() -> dict:
     """
     Backward-compatible helper for existing routes.
-    Returns {"company_id": "...", "company_name": "...", "is_verified": bool, "role": "..."}.
+    Strictly enforces tenant isolation and rejects candidate tokens or unknown orgs.
     """
     user = get_current_user()
+    if user["role"] == "candidate":
+        raise PermissionError("Candidates cannot access organization resources.")
+
     company_id = user["company_id"]
     company_name = user["company_name"]
 
     company_record = None
     try:
         if company_id and ObjectId.is_valid(company_id):
-            company_record = companies_collection.find_one(
-                {"_id": ObjectId(company_id)}, {"is_verified": 1, "company_name": 1}
+            company_record = (
+                companies_collection.find_one({"_id": ObjectId(company_id)}, {"is_verified": 1, "company_name": 1})
+                or organizations_collection.find_one({"_id": ObjectId(company_id)}, {"name": 1})
             )
     except Exception:
         company_record = None
 
     if not company_record:
-        demo = companies_collection.find_one()
-        if demo:
-            return {
-                "company_id": str(demo["_id"]),
-                "company_name": company_name or demo.get("company_name", "TalentNode Demo Corp"),
-                "is_verified": True,
-                "role": user["role"],
-                "user_id": user["user_id"],
-            }
-        raise RuntimeError(
-            f"Token references company_id '{company_id}', but no matching company exists in the database."
+        raise PermissionError(
+            f"Token references unknown organization '{company_id}'. Access denied."
         )
 
+    resolved_name = (
+        company_name
+        or company_record.get("company_name")
+        or company_record.get("name")
+        or ""
+    )
     return {
         "company_id": company_id,
-        "company_name": company_name or company_record.get("company_name", ""),
+        "company_name": resolved_name,
         "is_verified": company_record.get("is_verified", True),
         "role": user["role"],
         "user_id": user["user_id"],

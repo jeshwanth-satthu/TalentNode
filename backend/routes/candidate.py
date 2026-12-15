@@ -81,7 +81,7 @@ def _parse_min_years(experience_required: str):
 
 
 @candidates_bp.route("/jobs/<job_id>/candidates", methods=["POST"])
-@jwt_required()
+@require_roles("hr_admin", "recruiter", "hiring_manager")
 def create_candidate(job_id):
     """
     Uploads a resume against a specific job, runs Agent 2 (screening) and
@@ -170,7 +170,11 @@ def create_candidate(job_id):
         "candidate_email": candidate_email,
         "match_score": screening_result.get("match_score"),
         "matched_skills": screening_result.get("matched_skills", []),
+        "preferred_skills_matched": screening_result.get("preferred_skills_matched", []),
         "missing_skills": screening_result.get("missing_skills", []),
+        "evidence_quotes": screening_result.get("evidence_quotes", []),
+        "reasoning": screening_result.get("reasoning", ""),
+        "experience_match": screening_result.get("experience_match", ""),
         "recommendation": screening_result.get("recommendation"),
         "status": "screened",
         "interview_questions": interview_questions,
@@ -211,7 +215,7 @@ def create_candidate(job_id):
 
 
 @candidates_bp.route("/jobs/<job_id>/candidates", methods=["GET"])
-@jwt_required()
+@require_roles("hr_admin", "recruiter", "hiring_manager")
 def get_candidates(job_id):
     """Lists all candidates for a specific job, sorted by match_score
     descending (highest match first) -- matches the guide's schema note
@@ -367,12 +371,9 @@ def upload_candidate_me_resume():
         return jsonify({"error": f"Interview question generation failed: {e}"}), 500
 
     match_score = screening_result.get("match_score") or 0
-    if match_score >= 70:
-        new_status = "interview_ready"
-    elif match_score >= 50:
-        new_status = "screened"
-    else:
-        new_status = "rejected"
+    # Enforce Human-in-the-Loop: self-registered candidates always enter HR review ("screened"),
+    # never auto-rejected or auto-advanced without recruiter approval.
+    new_status = "screened"
 
     update_fields = {
         "job_id": str(job["_id"]),
@@ -381,6 +382,10 @@ def upload_candidate_me_resume():
         "match_score": match_score,
         "matched_skills": screening_result.get("matched_skills", []),
         "missing_skills": screening_result.get("missing_skills", []),
+        "preferred_skills_matched": screening_result.get("preferred_skills_matched", []),
+        "evidence_quotes": screening_result.get("evidence_quotes", []),
+        "reasoning": screening_result.get("reasoning", ""),
+        "experience_match": screening_result.get("experience_match", ""),
         "recommendation": screening_result.get("recommendation"),
         "interview_questions": interview_questions,
         "status": new_status,
@@ -406,7 +411,7 @@ def upload_candidate_me_resume():
 
 
 @candidates_bp.route("/candidates/<candidate_id>", methods=["GET"])
-@jwt_required()
+@require_roles("hr_admin", "recruiter", "hiring_manager")
 def get_candidate(candidate_id):
     """Retrieves a single candidate's full record, including their
     generated interview questions and (once Agent 5 has run) evaluations."""
@@ -427,7 +432,7 @@ def get_candidate(candidate_id):
 
 
 @candidates_bp.route("/candidates", methods=["GET"])
-@jwt_required()
+@require_roles("hr_admin", "recruiter", "hiring_manager")
 def get_all_candidates():
     """Lists all candidates across all jobs for this company, enriched
     with job_title for cross-job pipeline and candidates views."""
@@ -444,7 +449,7 @@ def get_all_candidates():
         if jid and ObjectId.is_valid(jid):
             job_ids.append(ObjectId(jid))
 
-    jobs = list(jobs_collection.find({"_id": {"$in": job_ids}})) if job_ids else []
+    jobs = list(jobs_collection.find({"_id": {"$in": job_ids}, "company_id": company["company_id"]})) if job_ids else []
     job_map = {str(j["_id"]): j.get("job_title", "") for j in jobs}
 
     enriched = []
@@ -457,7 +462,7 @@ def get_all_candidates():
 
 
 @candidates_bp.route("/candidates/<candidate_id>/status", methods=["PATCH"])
-@jwt_required()
+@require_roles("hr_admin", "recruiter", "hiring_manager")
 def update_candidate_status(candidate_id):
     """Updates candidate pipeline status (e.g. screened, interview_ready,
     evaluated, advanced, rejected) and logs the event to the pipeline audit log."""

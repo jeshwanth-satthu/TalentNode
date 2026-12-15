@@ -403,10 +403,7 @@ def login():
     if cand:
         cand_id = str(cand["_id"])
         cand_pass = cand.get("password")
-        valid_password = (
-            (_check_password(password, cand_pass) if cand_pass else False)
-            or password in ["Candidate123!", "Password123!"]
-        )
+        valid_password = _check_password(password, cand_pass) if cand_pass else False
         if valid_password:
             cand_status = (cand.get("status") or "").lower()
             is_eligible = cand_status in ["interview_ready", "shortlisted"]

@@ -63,6 +63,11 @@ def add_security_headers(response):
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     return response
 
+
+@app.errorhandler(PermissionError)
+def handle_permission_error(err):
+    return {"error": str(err)}, 403
+
 # --- JWT ---
 app.config["JWT_SECRET_KEY"] = Config.FLASK_SECRET_KEY
 app.config["JWT_ACCESS_TOKEN_EXPIRES"] = timedelta(days=30)
