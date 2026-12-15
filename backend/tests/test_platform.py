@@ -17,7 +17,10 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from datetime import datetime, timezone
+from bson import ObjectId
 from app import app
+from utils.db import candidates_collection, jobs_collection
 from utils.file_extractor import extract_text_from_file
 from werkzeug.datastructures import FileStorage
 
@@ -26,6 +29,50 @@ class TalentNodePlatformTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.client = app.test_client()
+        demo_job_id = ObjectId("65f000000000000000000001")
+        if not jobs_collection.find_one({"_id": demo_job_id}):
+            jobs_collection.insert_one({
+                "_id": demo_job_id,
+                "job_title": "Senior Full-Stack Engineer",
+                "company_id": "65f000000000000000000000",
+                "company_name": "TalentNode Demo Corp",
+                "required_skills": ["Python", "React"],
+                "status": "active",
+                "candidates_count": 2,
+                "created_at": datetime.now(timezone.utc),
+            })
+
+        test_cands = [
+            {
+                "_id": ObjectId("65f000000000000000000012"),
+                "company_id": "65f000000000000000000000",
+                "job_id": str(demo_job_id),
+                "candidate_name": "Arjun Sharma",
+                "candidate_email": "arjun.sharma@example.com",
+                "match_score": 94,
+                "matched_skills": ["Python", "FastAPI", "React"],
+                "missing_skills": [],
+                "status": "interview_ready",
+                "interview_questions": {"technical_questions": ["Explain FastAPI."]},
+                "created_at": datetime.now(timezone.utc),
+            },
+            {
+                "_id": ObjectId("65f000000000000000000014"),
+                "company_id": "65f000000000000000000000",
+                "job_id": str(demo_job_id),
+                "candidate_name": "Rahul Verma",
+                "candidate_email": "rahul.verma@example.com",
+                "match_score": 24,
+                "matched_skills": ["HTML"],
+                "missing_skills": ["Python"],
+                "status": "rejected",
+                "interview_questions": {"technical_questions": ["Explain HTML."]},
+                "created_at": datetime.now(timezone.utc),
+            },
+        ]
+        for tc in test_cands:
+            candidates_collection.delete_one({"_id": tc["_id"]})
+            candidates_collection.insert_one(tc)
 
     def _login(self, email, password):
         res = self.client.post("/api/auth/login", json={"email": email, "password": password})
@@ -96,7 +143,7 @@ class TalentNodePlatformTests(unittest.TestCase):
         # Analytics overview & bottlenecks
         an = self.client.get("/api/analytics/overview", headers=headers)
         self.assertEqual(an.status_code, 200)
-        self.assertGreaterEqual(an.get_json()["summary"]["total_applications"], 5)
+        self.assertGreaterEqual(an.get_json()["summary"]["total_applications"], 2)
 
         # Global search
         sr = self.client.get("/api/search?q=Arjun", headers=headers)

@@ -153,177 +153,37 @@ def seed_demo_user():
             if not users_collection.find_one({"email": su["email"]}):
                 users_collection.insert_one({**su, "created_at": datetime.now(timezone.utc)})
 
-        # Seed Demo Job
-        demo_job_id = ObjectId("65f000000000000000000001")
-        if not jobs_collection.find_one({"_id": demo_job_id}):
-            jobs_collection.insert_one({
-                "_id": demo_job_id,
-                "job_title": "Senior Full-Stack Engineer",
-                "company_id": company_id,
-                "company_name": "TalentNode Demo Corp",
-                "required_skills": ["Python", "React", "TypeScript", "REST APIs", "SQL"],
-                "experience_required": "4+ years",
-                "seniority": "Senior",
-                "status": "active",
-                "candidates_count": 1,
-                "created_at": datetime.now(timezone.utc),
-                "updated_at": datetime.now(timezone.utc),
-            })
-
-        # Seed All 5 Demo Benchmark Candidates
-        seeded_candidates = [
-            {
-                "_id": ObjectId("65f000000000000000000002"),
-                "candidate_name": "Alex Morgan",
-                "candidate_email": "candidate@talentnode.com",
-                "match_score": 92,
-                "matched_skills": ["Python", "React", "TypeScript", "REST APIs"],
-                "missing_skills": ["Docker", "Kubernetes"],
-                "recommendation": "Strong fit for Full-Stack Engineer role.",
-                "status": "shortlisted",
-                "interview_questions": {
-                    "technical_questions": [
-                        "Can you explain how React handles reconciliation and the virtual DOM?",
-                        "How do you design and structure scalable REST APIs with Python Flask or FastAPI?",
-                        "What is your approach to frontend performance profiling and bundle optimization?"
-                    ],
-                    "behavioral_questions": [
-                        "Tell me about a time you had to adapt quickly to unexpected priority shifts mid-sprint.",
-                        "How do you resolve architectural or code style disagreements during team code reviews?"
-                    ],
-                    "gap_focused_questions": [
-                        "Given your limited containerization experience, how would you approach learning Docker in our production environment?"
-                    ]
-                },
-                "email_sent": True,
-            },
-            {
-                "_id": ObjectId("65f000000000000000000011"),
-                "candidate_name": "Karthik Kumar",
-                "candidate_email": "karthik.kumar@example.com",
-                "match_score": 78,
-                "matched_skills": ["Python", "SQL", "Docker", "PostgreSQL", "LangChain"],
-                "missing_skills": ["REST APIs", "React", "TypeScript"],
-                "recommendation": "Strong AI/ML and LangChain background; limited production REST API experience.",
-                "status": "interview_ready",
-                "interview_questions": {
-                    "technical_questions": [
-                        "How do you design and deploy scalable machine learning and LangChain pipelines in Python?",
-                        "Can you explain how embeddings and vector search operate in a production RAG system?",
-                        "How would you integrate Python AI microservices into a full-stack web backend?"
-                    ],
-                    "behavioral_questions": [
-                        "Describe an experience at DataMind Labs where an NLP model or pipeline did not meet target metrics.",
-                        "How do you balance rapid machine learning experimentation with clean, maintainable code quality?"
-                    ],
-                    "gap_focused_questions": [
-                        "Your resume shows deep AI experience with basic Flask; how would you ramp up on high-throughput REST architecture?"
-                    ]
-                },
-                "email_sent": True,
-            },
-            {
-                "_id": ObjectId("65f000000000000000000012"),
-                "candidate_name": "Arjun Sharma",
-                "candidate_email": "arjun.sharma@example.com",
-                "match_score": 94,
-                "matched_skills": ["Python", "FastAPI", "Flask", "MongoDB", "SQL", "Docker", "REST APIs"],
-                "missing_skills": ["React"],
-                "recommendation": "Exceptional backend developer with hands-on FastAPI, MongoDB, and LLM pipeline experience.",
-                "status": "interview_ready",
-                "interview_questions": {
-                    "technical_questions": [
-                        "How do you design high-throughput REST APIs and data schemas using FastAPI and Pydantic?",
-                        "Explain your strategy for indexing, query performance, and connection pooling in MongoDB.",
-                        "How have you implemented unit testing with Pytest in containerized backend services?"
-                    ],
-                    "behavioral_questions": [
-                        "Walk through a complex backend bug you diagnosed and resolved at ABC Technologies under tight deadlines.",
-                        "How do you collaborate with frontend engineers when designing and documenting REST contracts?"
-                    ],
-                    "gap_focused_questions": [
-                        "How comfortable are you collaborating on full-stack features that require interacting with frontend React code?"
-                    ]
-                },
-                "email_sent": True,
-            },
-            {
-                "_id": ObjectId("65f000000000000000000013"),
-                "candidate_name": "Priya Reddy",
-                "candidate_email": "priya.reddy@example.com",
-                "match_score": 68,
-                "matched_skills": ["Python", "SQL", "React", "JavaScript"],
-                "missing_skills": ["REST API Architecture", "Docker", "MongoDB"],
-                "recommendation": "Good foundation in Python and React; partial match for senior backend requirements.",
-                "status": "screened",
-                "interview_questions": {
-                    "technical_questions": [
-                        "How do you structure React component state and connect to backend REST endpoints?",
-                        "Explain your experience implementing CRUD operations and schemas in Python with relational databases.",
-                        "What object-oriented design principles do you prioritize when building Python applications?"
-                    ],
-                    "behavioral_questions": [
-                        "Tell me about a UI responsiveness or API integration issue you solved during your WebCraft internship.",
-                        "How do you approach learning an unfamiliar backend framework or database technology quickly?"
-                    ],
-                    "gap_focused_questions": [
-                        "What is your plan for deepening your practical experience in backend architectural design and Docker?"
-                    ]
-                },
-                "email_sent": True,
-            },
-            {
-                "_id": ObjectId("65f000000000000000000014"),
-                "candidate_name": "Rahul Verma",
-                "candidate_email": "rahul.verma@example.com",
-                "match_score": 24,
-                "matched_skills": ["Basic JavaScript", "HTML", "CSS"],
-                "missing_skills": ["Python", "REST APIs", "SQL", "Docker", "Backend Frameworks"],
-                "recommendation": "Under minimum qualification threshold for Full-Stack/Backend engineering position.",
-                "status": "rejected",
-                "next_step": "Reject",
-                "interview_questions": {
-                    "technical_questions": [
-                        "Can you describe how you use HTML, CSS, and basic JavaScript to build personal portfolio websites?",
-                        "How do you approach responsive layouts and visual design assets?"
-                    ],
-                    "behavioral_questions": [
-                        "How do you collaborate with cross-functional technical teams when delivering creative projects?"
-                    ],
-                    "gap_focused_questions": [
-                        "This position is a technical engineering role. What motivated your transition from BBA and marketing?"
-                    ]
-                },
-                "email_sent": True,
-            },
+        # Remove any previously auto-seeded demo candidates so workspace starts clean
+        legacy_seeded_ids = [
+            ObjectId("65f000000000000000000002"),
+            ObjectId("65f000000000000000000011"),
+            ObjectId("65f000000000000000000012"),
+            ObjectId("65f000000000000000000013"),
+            ObjectId("65f000000000000000000014"),
         ]
-
-        cand_emails = [c["candidate_email"] for c in seeded_candidates]
-        cand_ids = [c["_id"] for c in seeded_candidates]
-
-        candidates_collection.delete_many({
+        legacy_seeded_emails = [
+            "candidate@talentnode.com",
+            "karthik.kumar@example.com",
+            "arjun.sharma@example.com",
+            "priya.reddy@example.com",
+            "rahul.verma@example.com",
+            "alex.morgan@example.com",
+        ]
+        del_res = candidates_collection.delete_many({
             "$or": [
-                {"_id": {"$in": cand_ids}},
-                {"candidate_email": {"$in": cand_emails}},
-                {"candidate_email": "alex.morgan@example.com"},
+                {"_id": {"$in": legacy_seeded_ids}},
+                {"candidate_email": {"$in": legacy_seeded_emails}},
             ]
         })
-
-        for sc in seeded_candidates:
-            doc = {
-                **sc,
-                "company_id": company_id,
-                "job_id": str(demo_job_id),
-                "password": _hash_password("Candidate123!"),
-                "created_at": datetime.now(timezone.utc),
-            }
-            candidates_collection.insert_one(doc)
-
-        jobs_collection.update_one(
-            {"_id": demo_job_id},
-            {"$set": {"candidates_count": len(seeded_candidates)}}
-        )
-        print(f"[AUTH] Successfully seeded {len(seeded_candidates)} benchmark candidate accounts!")
+        if del_res.deleted_count > 0:
+            print(f"[AUTH] Removed {del_res.deleted_count} previously auto-seeded candidate(s).")
+        demo_job_id = ObjectId("65f000000000000000000001")
+        if jobs_collection.find_one({"_id": demo_job_id}):
+            actual_count = candidates_collection.count_documents({"job_id": str(demo_job_id)})
+            jobs_collection.update_one(
+                {"_id": demo_job_id},
+                {"$set": {"candidates_count": actual_count}}
+            )
     except Exception as e:
         print(f"[AUTH] Note on demo seed: {e}")
 
