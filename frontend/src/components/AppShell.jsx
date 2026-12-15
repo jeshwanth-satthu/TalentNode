@@ -62,7 +62,7 @@ export default function AppShell({ children, fullWidth = false }) {
     <div className="relative min-h-screen flex">
       <TexturedBackdrop />
 
-      <aside className="w-64 shrink-0 flex flex-col justify-between px-4 py-6 m-3 rounded-2xl bg-white/70 backdrop-blur-xl border border-white/60 shadow-[0_8px_30px_rgba(74,85,214,0.08)]">
+      <aside className="w-64 shrink-0 sticky top-3 h-[calc(100vh-1.5rem)] self-start overflow-y-auto flex flex-col justify-between px-4 py-6 m-3 rounded-2xl bg-white/70 backdrop-blur-xl border border-white/60 shadow-[0_8px_30px_rgba(74,85,214,0.08)]">
         <div>
           <div className="flex items-center gap-2.5 mb-8 px-2">
             <div className="w-9 h-9 rounded-lg bg-white flex items-center justify-center p-1 shrink-0 shadow-sm">
