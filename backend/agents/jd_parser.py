@@ -21,15 +21,15 @@ import re
 from typing import TypedDict, Optional
 
 from dotenv import load_dotenv
-from utils.llm_factory import get_llm
+from utils.llm_factory import LazyLLM
 
 load_dotenv()
 
 # ---------------------------------------------------------------------------
-# 1. Model setup (via centralized llm_factory)
+# 1. Model setup (via centralized lazy llm_factory)
 # ---------------------------------------------------------------------------
 
-llm = get_llm(temperature=0.1)
+llm = LazyLLM(temperature=0.1)
 
 # ---------------------------------------------------------------------------
 # 2. The exact schema, shown inline in the prompt (not described in prose)

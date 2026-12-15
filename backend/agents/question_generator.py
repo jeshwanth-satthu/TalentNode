@@ -33,6 +33,7 @@ from typing import TypedDict, Optional, List
 
 from langchain_google_genai import ChatGoogleGenerativeAI
 from dotenv import load_dotenv
+from utils.llm_factory import LazyLLM
 
 load_dotenv()
 
@@ -40,13 +41,7 @@ load_dotenv()
 # 1. Model setup
 # ---------------------------------------------------------------------------
 
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
-
-llm = ChatGoogleGenerativeAI(
-    model=GEMINI_MODEL,
-    temperature=0.7,          # higher temp -> varied, personalized phrasing
-    google_api_key=os.getenv("GOOGLE_API_KEY"),
-)
+llm = LazyLLM(temperature=0.7)
 
 # ---------------------------------------------------------------------------
 # 2. Exact output schema, shown inline (same technique as Agents 1 & 2)

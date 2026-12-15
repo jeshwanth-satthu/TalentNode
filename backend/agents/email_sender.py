@@ -37,8 +37,8 @@ import re
 from typing import TypedDict, Optional
 
 import resend
-from langchain_google_genai import ChatGoogleGenerativeAI
 from dotenv import load_dotenv
+from utils.llm_factory import LazyLLM
 
 load_dotenv()
 
@@ -46,13 +46,7 @@ load_dotenv()
 # 1. Model + email service setup
 # ---------------------------------------------------------------------------
 
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
-
-llm = ChatGoogleGenerativeAI(
-    model=GEMINI_MODEL,
-    temperature=0.7,          # higher temp -> natural, non-templated writing
-    google_api_key=os.getenv("GOOGLE_API_KEY"),
-)
+llm = LazyLLM(temperature=0.7)
 
 resend.api_key = os.getenv("RESEND_API_KEY")
 DEFAULT_FROM_EMAIL = os.getenv("RESEND_FROM_EMAIL", "hello@example.com")

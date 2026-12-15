@@ -39,6 +39,23 @@ def get_llm(temperature: float = 0.1, model_override: Optional[str] = None):
     )
 
 
+class LazyLLM:
+    """Defers LLM client instantiation until first use so app startup never fails on missing env vars."""
+
+    def __init__(self, temperature: float = 0.1, model_override: Optional[str] = None):
+        self._temperature = temperature
+        self._model_override = model_override
+        self._instance = None
+
+    def _get(self):
+        if self._instance is None:
+            self._instance = get_llm(temperature=self._temperature, model_override=self._model_override)
+        return self._instance
+
+    def __getattr__(self, name: str):
+        return getattr(self._get(), name)
+
+
 def strip_code_fences(text: str) -> str:
     """Defensive cleanup in case an LLM wraps JSON output in markdown fences."""
     if not text:

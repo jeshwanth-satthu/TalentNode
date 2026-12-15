@@ -34,8 +34,8 @@ import re
 import time
 from typing import TypedDict, Optional, List, Literal
 
-from langchain_google_genai import ChatGoogleGenerativeAI
 from dotenv import load_dotenv
+from utils.llm_factory import LazyLLM
 
 load_dotenv()
 
@@ -43,13 +43,7 @@ load_dotenv()
 # 1. Model setup
 # ---------------------------------------------------------------------------
 
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
-
-llm = ChatGoogleGenerativeAI(
-    model=GEMINI_MODEL,
-    temperature=0.2,          # low-moderate -> fair, consistent, but not robotic feedback
-    google_api_key=os.getenv("GOOGLE_API_KEY"),
-)
+llm = LazyLLM(temperature=0.2)
 
 AnswerType = Literal["speech", "code"]
 

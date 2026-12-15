@@ -65,6 +65,7 @@ from dotenv import load_dotenv
 
 from agents.email_sender import send_shortlist_email  # reuse Agent 4's delivery step
 from utils.db import candidates_collection      # shared connection, not our own client
+from utils.llm_factory import LazyLLM
 
 load_dotenv()
 
@@ -72,13 +73,7 @@ load_dotenv()
 # 1. Model setup (DB setup now lives entirely in utils/db.py)
 # ---------------------------------------------------------------------------
 
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-
-llm = ChatGoogleGenerativeAI(
-    model=GEMINI_MODEL,
-    temperature=0.7,          # same reasoning as Agent 4 -- natural, human-sounding copy
-    google_api_key=os.getenv("GOOGLE_API_KEY"),
-)
+llm = LazyLLM(temperature=0.7)
 
 RoleLevel = Literal["junior", "mid", "senior"]
 NextStep = Literal["L2 Technical", "HR Round", "Reject"]
