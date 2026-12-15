@@ -48,11 +48,11 @@ app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024  # 10 MB upload limit
 
 # --- CORS ---
-allowed_origins = (
-    [o.strip() for o in Config.FRONTEND_URL.split(",") if o.strip()]
-    if Config.FRONTEND_URL and Config.FRONTEND_URL != "*"
-    else "*"
-)
+raw_origins = [o.strip().rstrip("/") for o in (Config.FRONTEND_URL or "*").split(",") if o.strip()]
+if not raw_origins or "*" in raw_origins:
+    allowed_origins = "*"
+else:
+    allowed_origins = raw_origins + [r"https://.*\.vercel\.app"]
 CORS(app, resources={r"/*": {"origins": allowed_origins}}, supports_credentials=False)
 
 

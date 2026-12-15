@@ -31,8 +31,9 @@ async function request(path, { method = 'GET', body, isMultipart = false, auth =
   try {
     res = await fetch(`${BASE_URL}${path}`, { method, headers, body: payload });
   } catch (networkErr) {
+    const target = BASE_URL || 'http://127.0.0.1:5000';
     throw new ApiError(
-      'Could not reach the TalentNode backend. Make sure the Flask server is running on http://127.0.0.1:5000.',
+      `Could not reach the TalentNode backend at ${target}. Please check that the server is awake and CORS is enabled.`,
       0
     );
   }
