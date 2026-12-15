@@ -10,12 +10,35 @@ export default function AddCandidate() {
   const { jobId } = useParams();
   const navigate = useNavigate();
   const fileInputRef = useRef(null);
+  const [mode, setMode] = useState('single'); // 'single' | 'bulk'
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [file, setFile] = useState(null);
+  const [bulkFiles, setBulkFiles] = useState([]);
+  const [bulkResults, setBulkResults] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
+
+  const handleBulkSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    if (!bulkFiles.length) {
+      setError('Please select one or more resume files.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const formData = new FormData();
+      bulkFiles.forEach((f) => formData.append('files', f));
+      const data = await api.bulkUploadResumes(jobId, formData);
+      setBulkResults(data.results || []);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Bulk resume screening failed.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -89,10 +112,63 @@ export default function AddCandidate() {
     <AppShell>
       <div className="max-w-xl">
         <Link to={`/jobs/${jobId}`} className="text-sm text-slate hover:text-ink">← Back to job</Link>
-        <h1 className="font-display text-2xl font-semibold text-ink mt-3">Add a candidate</h1>
-        <p className="text-sm text-slate mt-1 mb-6">
-          Uploading a resume runs screening and question generation immediately — this takes a few seconds.
+        <h1 className="font-display text-2xl font-semibold text-ink mt-3">Add candidate(s)</h1>
+        <p className="text-sm text-slate mt-1 mb-4">
+          Upload a single resume or batch-upload multiple resumes for automated AI screening.
         </p>
+
+        <div className="inline-flex rounded-lg border border-border-soft bg-surface p-1 mb-6">
+          <button
+            type="button"
+            onClick={() => { setMode('single'); setError(''); setBulkResults(null); }}
+            className={`px-3 py-1.5 rounded-md text-xs font-semibold ${mode === 'single' ? 'bg-rail text-white' : 'text-slate'}`}
+          >
+            Single Candidate
+          </button>
+          <button
+            type="button"
+            onClick={() => { setMode('bulk'); setError(''); }}
+            className={`px-3 py-1.5 rounded-md text-xs font-semibold ${mode === 'bulk' ? 'bg-rail text-white' : 'text-slate'}`}
+          >
+            Bulk Resume Upload
+          </button>
+        </div>
+
+        {mode === 'bulk' && (
+          <div className="bg-surface rounded-lg border border-border-soft p-6 flex flex-col gap-4">
+            <ErrorBanner message={error} />
+            <form onSubmit={handleBulkSubmit} className="flex flex-col gap-4">
+              <div>
+                <Label>Select Multiple Resumes (PDF, DOCX, TXT)</Label>
+                <input
+                  type="file"
+                  multiple
+                  accept=".pdf,.docx,.txt"
+                  onChange={(e) => setBulkFiles(Array.from(e.target.files || []))}
+                  className="block w-full text-xs text-slate mt-1"
+                />
+                {bulkFiles.length > 0 && (
+                  <p className="text-xs text-ink mt-2">{bulkFiles.length} file(s) selected</p>
+                )}
+              </div>
+              <Button type="submit" disabled={loading}>
+                {loading ? 'Screening batch…' : 'Upload & Screen All'}
+              </Button>
+            </form>
+            {bulkResults && (
+              <div className="border-t border-border-soft pt-4 space-y-2 text-xs">
+                {bulkResults.map((r, i) => (
+                  <div key={i} className="flex items-center justify-between py-1.5 border-b border-border-soft">
+                    <span className="font-medium text-ink">{r.file_name}</span>
+                    <span className="font-mono text-slate">{r.status} {r.match_score !== undefined ? `(${r.match_score}%)` : ''}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {mode === 'single' && (
 
         <form onSubmit={handleSubmit} className="bg-surface rounded-lg border border-border-soft p-6 flex flex-col gap-4">
           <ErrorBanner message={error} />
@@ -127,6 +203,7 @@ export default function AddCandidate() {
             {loading ? 'Screening resume and generating interview questions…' : 'Screen candidate'}
           </Button>
         </form>
+        )}
       </div>
     </AppShell>
   );

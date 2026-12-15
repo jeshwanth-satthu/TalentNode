@@ -158,6 +158,83 @@ export default function CandidateDetail() {
   }
 
   const hasEvaluation = candidate.average_interview_score !== undefined && candidate.average_interview_score !== null;
+  const [wfState, setWfState] = useState(null);
+  const [wfBusy, setWfBusy] = useState(false);
+  const [wfError, setWfError] = useState('');
+
+  const refreshCandidate = async () => {
+    const fresh = await api.getCandidate(candidateId);
+    setCandidate(fresh);
+  };
+
+  const handleRunScreeningGraph = async () => {
+    setWfBusy(true);
+    setWfError('');
+    try {
+      const res = await api.triggerScreeningWorkflow(candidateId);
+      setWfState(res);
+      await refreshCandidate();
+    } catch (err) {
+      setWfError(err instanceof ApiError ? err.message : 'LangGraph screening failed.');
+    } finally {
+      setWfBusy(false);
+    }
+  };
+
+  const handleResumeGate = async (approved) => {
+    if (!wfState?.thread_id) return;
+    setWfBusy(true);
+    setWfError('');
+    try {
+      const res = await api.resumeWorkflowGate(wfState.thread_id, {
+        approved,
+        notes: approved ? 'Approved via HR Review Gate' : 'Declined via HR Review Gate',
+      });
+      setWfState(res);
+      await refreshCandidate();
+    } catch (err) {
+      setWfError(err instanceof ApiError ? err.message : 'Failed to resume workflow gate.');
+    } finally {
+      setWfBusy(false);
+    }
+  };
+
+  const handleRunEvalGraph = async () => {
+    setWfBusy(true);
+    setWfError('');
+    try {
+      const res = await api.triggerEvaluationWorkflow(`eval-${candidateId}`, { candidate_id: candidateId });
+      setWfState(res);
+      await refreshCandidate();
+    } catch (err) {
+      setWfError(err instanceof ApiError ? err.message : 'Evaluation workflow failed.');
+    } finally {
+      setWfBusy(false);
+    }
+  };
+
+  const handleHumanDecision = async (decision) => {
+    setWfBusy(true);
+    setWfError('');
+    try {
+      if (wfState?.thread_id?.startsWith('eval-') && wfState?.interrupted) {
+        const res = await api.resumeWorkflowGate(wfState.thread_id, {
+          graph_type: 'evaluation',
+          decision,
+        });
+        setWfState(res);
+      }
+      await api.humanOverrideDecision(candidateId, {
+        decision,
+        reason: `HR decision recorded: ${decision}`,
+      });
+      await refreshCandidate();
+    } catch (err) {
+      setWfError(err instanceof ApiError ? err.message : 'Could not record human decision.');
+    } finally {
+      setWfBusy(false);
+    }
+  };
 
   return (
     <AppShell>
@@ -253,13 +330,88 @@ export default function CandidateDetail() {
           <PipelineLog candidateId={candidateId} />
         </div>
 
-        <div className="lg:col-span-1">
-          <section className="bg-surface rounded-lg border border-border-soft p-5 sticky top-6">
+        <div className="lg:col-span-1 flex flex-col gap-5">
+          <section className="bg-surface rounded-lg border border-border-soft p-5">
             <h2 className="text-xs uppercase tracking-wide font-medium text-slate mb-3">Candidate interview link</h2>
             <p className="text-sm text-slate mb-4">
               Send this link to the candidate. No login required — it opens a self-guided voice interview.
             </p>
             <CopyLinkButton candidateId={candidateId} />
+          </section>
+
+          <section className="bg-surface rounded-lg border border-border-soft p-5">
+            <h2 className="text-xs uppercase tracking-wide font-medium text-slate mb-2">LangGraph HITL Workflow</h2>
+            <p className="text-xs text-slate mb-3">
+              Run stateful screening or evaluation graphs with human-in-the-loop approval gates.
+            </p>
+            {wfError && <p className="text-xs text-rose-600 mb-2">{wfError}</p>}
+
+            <div className="flex flex-col gap-2">
+              <Button variant="secondary" disabled={wfBusy} onClick={handleRunScreeningGraph} className="w-full text-xs">
+                {wfBusy ? 'Running…' : 'Run LangGraph Screening'}
+              </Button>
+              {hasEvaluation && (
+                <Button variant="secondary" disabled={wfBusy} onClick={handleRunEvalGraph} className="w-full text-xs">
+                  Run Decision Support Graph
+                </Button>
+              )}
+            </div>
+
+            {wfState?.interrupted && wfState?.next_nodes?.includes('hr_review_gate') && (
+              <div className="mt-3 p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs">
+                <p className="font-semibold text-amber-900 mb-2">Paused at HR Review Gate</p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={wfBusy}
+                    onClick={() => handleResumeGate(true)}
+                    className="flex-1 py-1.5 rounded bg-emerald-600 text-white font-semibold"
+                  >
+                    Approve Interview
+                  </button>
+                  <button
+                    type="button"
+                    disabled={wfBusy}
+                    onClick={() => handleResumeGate(false)}
+                    className="flex-1 py-1.5 rounded bg-rose-600 text-white font-semibold"
+                  >
+                    Decline
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="mt-4 pt-4 border-t border-border-soft">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate mb-2">
+                Final Human Decision
+              </p>
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  disabled={wfBusy}
+                  onClick={() => handleHumanDecision('hire')}
+                  className="py-1.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold hover:bg-emerald-100"
+                >
+                  Advance
+                </button>
+                <button
+                  type="button"
+                  disabled={wfBusy}
+                  onClick={() => handleHumanDecision('hold')}
+                  className="py-1.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-xs font-semibold hover:bg-amber-100"
+                >
+                  Hold
+                </button>
+                <button
+                  type="button"
+                  disabled={wfBusy}
+                  onClick={() => handleHumanDecision('reject')}
+                  className="py-1.5 rounded-md bg-rose-50 text-rose-800 border border-rose-200 text-xs font-semibold hover:bg-rose-100"
+                >
+                  Reject
+                </button>
+              </div>
+            </div>
           </section>
         </div>
       </div>

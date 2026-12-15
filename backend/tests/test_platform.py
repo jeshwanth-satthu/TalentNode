@@ -125,6 +125,13 @@ class TalentNodePlatformTests(unittest.TestCase):
         rc = self.client.post(f"/api/interview/{rahul['candidate_id']}/complete", json={"qa_pairs": [{"question": "q", "answer_text": "a", "answer_type": "text"}]})
         self.assertEqual(rc.status_code, 403)
 
+        # Verify answer_evaluator accepts answer_type="text" without raising ValueError
+        from agents.answer_evaluator import evaluate_answer
+        with patch("agents.answer_evaluator.llm") as mock_llm:
+            mock_llm.invoke.return_value = type("Resp", (), {"content": '{"score": 85, "reasoning": "Clear", "recommendation": "Strong"}'})()
+            ev = evaluate_answer("Explain REST?", "REST uses stateless HTTP resources.", "text", "Backend Engineer")
+            self.assertEqual(ev["score"], 85)
+
     def test_04_file_validation_security(self):
         # Unsupported extension
         bad_ext = FileStorage(stream=io.BytesIO(b"hello"), filename="malware.exe")

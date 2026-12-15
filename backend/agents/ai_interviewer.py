@@ -608,6 +608,10 @@ async function submitTranscript(qaPairs) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ qa_pairs: qaPairs }),
   });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || `Submission failed (${res.status})`);
+  }
   return res.json();
 }
 

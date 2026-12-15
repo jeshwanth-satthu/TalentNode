@@ -145,14 +145,18 @@ def evaluate_answer(
         raise ValueError("question cannot be empty")
     if not answer_text or not answer_text.strip():
         raise ValueError("answer_text cannot be empty")
-    if answer_type not in ("speech", "code"):
-        raise ValueError('answer_type must be "speech" or "code"')
+    if answer_type not in ("speech", "code", "text"):
+        raise ValueError('answer_type must be "speech", "code", or "text"')
 
-    system_prompt = SPEECH_SYSTEM_PROMPT if answer_type == "speech" else CODE_SYSTEM_PROMPT
+    system_prompt = CODE_SYSTEM_PROMPT if answer_type == "code" else SPEECH_SYSTEM_PROMPT
 
     role_line = f"ROLE CONTEXT: {job_title}\n" if job_title else ""
-    answer_label = "TRANSCRIPT OF CANDIDATE'S SPOKEN ANSWER" if answer_type == "speech" \
-        else "CANDIDATE'S SUBMITTED CODE"
+    if answer_type == "code":
+        answer_label = "CANDIDATE'S SUBMITTED CODE"
+    elif answer_type == "text":
+        answer_label = "CANDIDATE'S WRITTEN ANSWER"
+    else:
+        answer_label = "TRANSCRIPT OF CANDIDATE'S SPOKEN ANSWER"
 
     human_prompt = f"""{role_line}QUESTION ASKED:
 {question}
