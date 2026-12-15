@@ -52,7 +52,7 @@ from utils.db import (
     resumes_collection,
     applications_collection,
 )
-from utils.auth_helper import get_current_company, require_roles
+from utils.auth_helper import get_current_company, get_current_user, require_roles
 from config import get_public_backend_url
 from utils.audit import log_audit_event
 
@@ -162,6 +162,7 @@ def create_candidate(job_id):
     except Exception as e:
         return jsonify({"error": f"Interview question generation failed: {e}"}), 500
 
+    user = get_current_user()
     candidate_doc = {
         "company_id": company["company_id"],
         "job_id": job_id,
@@ -175,6 +176,10 @@ def create_candidate(job_id):
         "interview_questions": interview_questions,
         "email_sent": False,
         "resume_text": resume_text,
+        "handled_by_id": user["user_id"],
+        "handled_by_name": user["full_name"] or user["email"] or company["company_name"],
+        "handled_by_role": user["role"],
+        "last_worked_at": datetime.now(timezone.utc),
         "created_at": datetime.now(timezone.utc),
     }
 
@@ -475,7 +480,15 @@ def update_candidate_status(candidate_id):
     if not candidate:
         return jsonify({"error": "Candidate not found"}), 404
 
-    update_fields = {"status": new_status, "updated_at": datetime.now(timezone.utc)}
+    user = get_current_user()
+    update_fields = {
+        "status": new_status,
+        "handled_by_id": user["user_id"],
+        "handled_by_name": user["full_name"] or user["email"] or company["company_name"],
+        "handled_by_role": user["role"],
+        "last_worked_at": datetime.now(timezone.utc),
+        "updated_at": datetime.now(timezone.utc),
+    }
     if next_step is not None:
         update_fields["next_step"] = next_step
 

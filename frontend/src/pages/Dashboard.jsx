@@ -96,6 +96,11 @@ export default function Dashboard() {
                 </div>
               </div>
               <p className="text-xs text-slate mt-1.5">{job.seniority_level} · {job.location}</p>
+              <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate">
+                <span>Added by <strong className="text-ink font-medium">{job.created_by_name || 'HR Admin'}</strong></span>
+                <span>·</span>
+                <span>Recruiter: <strong className="text-ink font-medium">{job.assigned_recruiter_name || 'Unassigned'}</strong></span>
+              </div>
               <div className="flex items-center gap-4 mt-4 pt-4 border-t border-border-soft">
                 <div>
                   <p className="font-mono text-lg font-semibold text-ink leading-none">{job.candidates_count ?? 0}</p>

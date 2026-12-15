@@ -128,6 +128,61 @@ def list_org_users():
     return jsonify({"users": [_serialize_doc(u) for u in users]}), 200
 
 
+@org_admin_bp.route("/team/activity", methods=["GET"])
+@require_roles("hr_admin", "recruiter", "hiring_manager")
+def get_team_activity():
+    """Returns job ownership (added by HR) and recruiter workload across the organization."""
+    user = get_current_user()
+    org_id = user["org_id"]
+
+    users = list(users_collection.find({"org_id": org_id}).sort("created_at", -1))
+    jobs = list(jobs_collection.find({"company_id": org_id}).sort("created_at", -1))
+    cands = list(candidates_collection.find({"company_id": org_id}))
+
+    team_stats = []
+    for u in users:
+        uid = str(u["_id"])
+        u_name = u.get("full_name", u.get("email", "Member"))
+        jobs_added = [
+            {"_id": str(j["_id"]), "job_title": j.get("job_title", ""), "status": j.get("status", "active")}
+            for j in jobs
+            if j.get("created_by_id") == uid
+        ]
+        jobs_assigned = [
+            {"_id": str(j["_id"]), "job_title": j.get("job_title", ""), "status": j.get("status", "active")}
+            for j in jobs
+            if j.get("assigned_recruiter_id") == uid
+        ]
+        candidates_worked = sum(1 for c in cands if c.get("handled_by_id") == uid)
+        team_stats.append({
+            "user_id": uid,
+            "full_name": u_name,
+            "email": u.get("email", ""),
+            "role": u.get("role", "recruiter"),
+            "jobs_added_count": len(jobs_added),
+            "jobs_added": jobs_added,
+            "jobs_assigned_count": len(jobs_assigned),
+            "jobs_assigned": jobs_assigned,
+            "candidates_worked_count": candidates_worked,
+        })
+
+    jobs_summary = [
+        {
+            "_id": str(j["_id"]),
+            "job_title": j.get("job_title", ""),
+            "status": j.get("status", "active"),
+            "created_by_name": j.get("created_by_name") or "Demo HR Admin",
+            "created_by_role": j.get("created_by_role") or "hr_admin",
+            "assigned_recruiter_id": j.get("assigned_recruiter_id", ""),
+            "assigned_recruiter_name": j.get("assigned_recruiter_name") or "Unassigned",
+            "candidates_count": j.get("candidates_count", 0),
+        }
+        for j in jobs
+    ]
+
+    return jsonify({"team": team_stats, "jobs": jobs_summary}), 200
+
+
 @org_admin_bp.route("/users", methods=["POST"])
 @require_roles("hr_admin")
 def create_org_user():

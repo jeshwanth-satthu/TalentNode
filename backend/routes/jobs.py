@@ -42,8 +42,8 @@ from bson import ObjectId
 
 from agents.jd_parser import parse_job_description, generate_or_improve_jd
 from utils.file_extractor import extract_text_from_file
-from utils.db import jobs_collection
-from utils.auth_helper import get_current_company, require_roles
+from utils.db import jobs_collection, users_collection
+from utils.auth_helper import get_current_company, get_current_user, require_roles
 from utils.audit import log_audit_event
 
 jobs_bp = Blueprint("jobs", __name__)
@@ -93,6 +93,7 @@ def create_job():
     # pipeline_routes.py) expects "job_title". Rather than changing Agent 1's
     # already-tested output shape, that translation happens here, once, at
     # the one point where Agent 1's output becomes a stored job document.
+    user = get_current_user()
     job_title = parsed_data.pop("title", "")
 
     job_doc = {
@@ -100,6 +101,11 @@ def create_job():
         "job_title": job_title,
         "company_id": company["company_id"],
         "company_name": company["company_name"],
+        "created_by_id": user["user_id"],
+        "created_by_name": user["full_name"] or user["email"] or company["company_name"],
+        "created_by_role": user["role"],
+        "assigned_recruiter_id": "",
+        "assigned_recruiter_name": "",
         "raw_jd_text": jd_text,
         "status": "active",
         "candidates_count": 0,
@@ -109,6 +115,16 @@ def create_job():
 
     insert_result = jobs_collection.insert_one(job_doc)
     job_doc["_id"] = insert_result.inserted_id
+
+    log_audit_event(
+        org_id=company["company_id"],
+        actor_id=user["user_id"],
+        actor_role=user["role"],
+        action="job.created",
+        resource_type="job",
+        resource_id=str(insert_result.inserted_id),
+        details={"job_title": job_title, "created_by": job_doc["created_by_name"]},
+    )
 
     return jsonify({
         "message": "Job created successfully",
@@ -186,10 +202,21 @@ def update_job(job_id):
         "location",
         "employment_type",
         "status",
+        "assigned_recruiter_id",
+        "assigned_recruiter_name",
     }
     updates = {k: v for k, v in body.items() if k in allowed_fields}
     if not updates:
         return jsonify({"error": "No valid fields to update"}), 400
+
+    # Auto-resolve assigned_recruiter_name from users_collection if only ID is provided
+    if "assigned_recruiter_id" in updates and "assigned_recruiter_name" not in updates:
+        rid = updates["assigned_recruiter_id"]
+        if rid and ObjectId.is_valid(rid):
+            rec = users_collection.find_one({"_id": ObjectId(rid), "org_id": company["company_id"]})
+            updates["assigned_recruiter_name"] = rec.get("full_name", "") if rec else ""
+        elif not rid:
+            updates["assigned_recruiter_name"] = ""
 
     updates["updated_at"] = datetime.now(timezone.utc)
     res = jobs_collection.update_one(

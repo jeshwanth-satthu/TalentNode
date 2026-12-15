@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Settings, Users, ShieldCheck, CheckCircle2 } from 'lucide-react';
+import { Settings, Users, ShieldCheck, CheckCircle2, Briefcase } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import AppShell from '../components/AppShell';
 import Loading from '../components/Loading';
@@ -9,6 +9,7 @@ import { Button, Input, Label } from '../components/Field';
 export default function SettingsPage() {
   const [org, setOrg] = useState(null);
   const [users, setUsers] = useState([]);
+  const [teamActivity, setTeamActivity] = useState({ team: [], jobs: [] });
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -19,14 +20,16 @@ export default function SettingsPage() {
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [orgRes, uRes, lRes] = await Promise.all([
+      const [orgRes, uRes, lRes, actRes] = await Promise.all([
         api.getOrgSettings(),
         api.listOrgUsers(),
         api.getAuditLogs(25),
+        api.getTeamActivity().catch(() => ({ team: [], jobs: [] })),
       ]);
       setOrg(orgRes.organization);
       setUsers(uRes.users || []);
       setLogs(lRes.logs || []);
+      setTeamActivity(actRes || { team: [], jobs: [] });
       setError('');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not load organization settings.');
@@ -144,18 +147,61 @@ export default function SettingsPage() {
             </form>
 
             <div className="divide-y divide-border-soft border-t border-border-soft pt-2">
-              {users.map((u) => (
-                <div key={u._id} className="py-2.5 flex items-center justify-between text-xs">
-                  <div>
-                    <p className="font-semibold text-ink">{u.full_name}</p>
-                    <p className="text-slate">{u.email}</p>
+              {users.map((u) => {
+                const stats = (teamActivity.team || []).find((t) => t.user_id === u._id);
+                return (
+                  <div key={u._id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                    <div>
+                      <p className="font-semibold text-ink">{u.full_name}</p>
+                      <p className="text-slate">{u.email}</p>
+                      {stats && (
+                        <p className="text-[11px] text-slate mt-0.5">
+                          Jobs added: <strong className="text-ink">{stats.jobs_added_count}</strong> · Assigned: <strong className="text-ink">{stats.jobs_assigned_count}</strong> · Candidates worked: <strong className="text-ink">{stats.candidates_worked_count}</strong>
+                        </p>
+                      )}
+                    </div>
+                    <span className="font-mono px-2.5 py-1 rounded-full bg-paper border border-border-soft text-ink capitalize shrink-0">
+                      {u.role?.replace('_', ' ')}
+                    </span>
                   </div>
-                  <span className="font-mono px-2.5 py-1 rounded-full bg-paper border border-border-soft text-ink capitalize">
-                    {u.role?.replace('_', ' ')}
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
+          </div>
+
+          {/* Jobs Added by HR & Recruiter Assignments */}
+          <div className="lg:col-span-12 bg-surface rounded-xl border border-border-soft p-6">
+            <h2 className="font-display font-semibold text-ink flex items-center gap-2 mb-4">
+              <Briefcase size={17} className="text-rail" /> Jobs Added by HR & Recruiter Workload
+            </h2>
+            {(teamActivity.jobs || []).length === 0 ? (
+              <p className="text-xs text-slate">No jobs created yet.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-paper text-slate uppercase">
+                    <tr>
+                      <th className="px-4 py-2.5">Job Title</th>
+                      <th className="px-4 py-2.5">Added By (HR)</th>
+                      <th className="px-4 py-2.5">Assigned Recruiter</th>
+                      <th className="px-4 py-2.5">Status</th>
+                      <th className="px-4 py-2.5">Candidates</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border-soft">
+                    {teamActivity.jobs.map((j) => (
+                      <tr key={j._id}>
+                        <td className="px-4 py-2.5 font-medium text-ink">{j.job_title}</td>
+                        <td className="px-4 py-2.5 text-slate">{j.created_by_name}</td>
+                        <td className="px-4 py-2.5 text-ink font-medium">{j.assigned_recruiter_name}</td>
+                        <td className="px-4 py-2.5 capitalize text-slate">{j.status}</td>
+                        <td className="px-4 py-2.5 font-mono">{j.candidates_count}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
 
           {/* Audit Logs */}
