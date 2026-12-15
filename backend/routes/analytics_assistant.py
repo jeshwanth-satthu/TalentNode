@@ -14,6 +14,7 @@ from flask import Blueprint, jsonify, request
 from agents.question_generator import generate_interview_questions
 from utils.auth_helper import get_current_company, require_roles
 from utils.db import candidates_collection, interviews_collection, jobs_collection
+from utils.llm_factory import get_llm
 
 analytics_bp = Blueprint("analytics", __name__)
 
@@ -53,6 +54,16 @@ def analytics_overview():
     avg_match = round(sum(scored) / len(scored), 1) if scored else 0.0
     interview_conversion = round(((shortlisted + evaluated + advanced) / total_apps) * 100, 1) if total_apps else 0.0
 
+    # Compute real average time-to-hire (days) from advanced candidates
+    hire_durations = []
+    for c in cands:
+        if (c.get("status") or "").lower() == "advanced" and c.get("created_at"):
+            end_dt = c.get("last_worked_at") or c.get("updated_at")
+            if end_dt and hasattr(end_dt, "timestamp") and hasattr(c["created_at"], "timestamp"):
+                days = max(0.1, (end_dt.timestamp() - c["created_at"].timestamp()) / 86400.0)
+                hire_durations.append(days)
+    avg_time_to_hire = round(sum(hire_durations) / len(hire_durations), 1) if hire_durations else 0.0
+
     # Job-wise breakdown
     job_stats = []
     for j in jobs:
@@ -88,7 +99,7 @@ def analytics_overview():
             "rejected_candidates": rejected,
             "avg_match_score": avg_match,
             "interview_conversion_rate": interview_conversion,
-            "avg_time_to_hire_days": 14,
+            "avg_time_to_hire_days": avg_time_to_hire,
             "scheduled_interviews": interviews_collection.count_documents({"org_id": org_id}),
         },
         "stage_counts": dict(stage_counts),
@@ -281,8 +292,25 @@ def hr_assistant_query():
         }), 200
 
     names = ", ".join(f"{c.get('candidate_name')} ({c.get('match_score') or 0}%)" for c in top_n)
+    fallback_answer = f"Found {len(matched_cands)} matching candidate(s) in your authorized database. Top results: {names}."
+
+    # Synthesize a concise, DB-grounded response using configured LLM (fallback to deterministic text if offline)
+    synthesized = fallback_answer
+    try:
+        import json as _json
+        context_records = [_ser_basic(c, job_map) for c in top_n]
+        llm = get_llm(temperature=0.2)
+        resp = llm.invoke([
+            ("system", "You are TalentNode's HR Assistant. Answer the user's question using ONLY the provided authorized candidate records. Never invent names, scores, or skills."),
+            ("human", f"Question: {query}\n\nAuthorized Candidate Records:\n{_json.dumps(context_records, indent=2)}"),
+        ])
+        if getattr(resp, "content", "").strip():
+            synthesized = resp.content.strip()
+    except Exception:
+        pass
+
     return jsonify({
-        "answer": f"Found {len(matched_cands)} matching candidate(s) in your authorized database. Top results: {names}.",
+        "answer": synthesized,
         "candidates": [_ser_basic(c, job_map) for c in top_n],
         "source": "authorized_db",
     }), 200

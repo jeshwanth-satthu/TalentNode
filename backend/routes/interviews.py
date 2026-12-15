@@ -148,12 +148,75 @@ def schedule_interview():
 @require_roles("hr_admin", "recruiter", "hiring_manager")
 def send_interview_reminder(interview_id):
     company = get_current_company()
+    org_id = company["company_id"]
+    iv = None
     if ObjectId.is_valid(interview_id):
-        interviews_collection.update_one(
-            {"_id": ObjectId(interview_id), "org_id": company["company_id"]},
-            {"$set": {"reminder_sent": True, "reminder_sent_at": datetime.now(timezone.utc)}},
-        )
-    return jsonify({"message": "Interview reminder recorded and queued"}), 200
+        iv = interviews_collection.find_one({"_id": ObjectId(interview_id), "org_id": org_id})
+        if iv:
+            interviews_collection.update_one(
+                {"_id": ObjectId(interview_id)},
+                {"$set": {"reminder_sent": True, "reminder_sent_at": datetime.now(timezone.utc)}},
+            )
+    elif interview_id.startswith("auto-"):
+        cid = interview_id.replace("auto-", "")
+        if ObjectId.is_valid(cid):
+            cand = candidates_collection.find_one({"_id": ObjectId(cid), "company_id": org_id})
+            if cand:
+                iv = {
+                    "candidate_id": cid,
+                    "candidate_name": cand.get("candidate_name", "Candidate"),
+                    "candidate_email": cand.get("candidate_email", ""),
+                    "job_title": "your upcoming interview",
+                    "interview_url": f"{get_public_backend_url()}/interview/{cid}",
+                }
+
+    if not iv:
+        return jsonify({"error": "Interview not found"}), 404
+
+    cand_email = iv.get("candidate_email", "")
+    subject = f"Reminder: Complete your {iv.get('job_title', 'TalentNode')} interview"
+    body = (
+        f"Hi {iv.get('candidate_name', 'Candidate')},\n\n"
+        f"This is a friendly reminder to complete your interview for {iv.get('job_title', 'the role')}.\n"
+        f"Room link: {iv.get('interview_url', '')}\n\nBest regards,\n{company['company_name']}"
+    )
+    delivery_status = "logged"
+    try:
+        import os
+        if cand_email and os.getenv("RESEND_API_KEY"):
+            import resend
+            resend.api_key = os.getenv("RESEND_API_KEY")
+            resend.Emails.send({
+                "from": f"TalentNode <{os.getenv('RESEND_FROM_EMAIL', 'onboarding@resend.dev')}>",
+                "to": [cand_email],
+                "subject": subject,
+                "text": body,
+            })
+            delivery_status = "sent"
+    except Exception as e:
+        delivery_status = f"logged (provider notice: {e})"
+
+    if cand_email:
+        email_logs_collection.insert_one({
+            "org_id": org_id,
+            "application_id": iv.get("candidate_id", ""),
+            "recipient": cand_email,
+            "template_type": "interview_reminder",
+            "subject": subject,
+            "body": body,
+            "status": "sent" if delivery_status == "sent" else "queued",
+            "approved_by": company.get("user_id", org_id),
+            "sent_at": datetime.now(timezone.utc),
+            "created_at": datetime.now(timezone.utc),
+        })
+    create_notification(
+        org_id=org_id,
+        user_id=iv.get("candidate_id", ""),
+        title="Interview Reminder",
+        message=f"Reminder sent for {iv.get('job_title', 'interview')}.",
+        link="/portal",
+    )
+    return jsonify({"message": f"Interview reminder {delivery_status}", "delivery_status": delivery_status}), 200
 
 
 # ---------------------------------------------------------------------------

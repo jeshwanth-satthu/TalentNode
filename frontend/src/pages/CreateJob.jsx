@@ -13,6 +13,39 @@ export default function CreateJob() {
   const [jdText, setJdText] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [aiGenerating, setAiGenerating] = useState(false);
+
+  const handleAiGenerate = async () => {
+    setError('');
+    if (!jdText.trim()) {
+      setError('Enter a brief role title or draft JD first, then click AI Generate / Improve.');
+      return;
+    }
+    setAiGenerating(true);
+    try {
+      const res = await api.aiGenerateJob({
+        prompt: jdText,
+        mode: jdText.trim().length > 140 ? 'improve' : 'generate',
+      });
+      const g = res.generated_jd || {};
+      const formatted = [
+        g.title ? `Job Title: ${g.title}` : '',
+        g.seniority_level ? `Seniority: ${g.seniority_level} | Location: ${g.location || 'Remote'} | Experience: ${g.min_experience_years || 0}+ years` : '',
+        g.description ? `\nOverview:\n${g.description}` : '',
+        g.required_skills?.length ? `\nRequired Skills:\n- ${g.required_skills.join('\n- ')}` : '',
+        g.preferred_skills?.length ? `\nPreferred Skills:\n- ${g.preferred_skills.join('\n- ')}` : '',
+        g.responsibilities?.length ? `\nResponsibilities:\n- ${g.responsibilities.join('\n- ')}` : '',
+        g.qualifications?.length ? `\nQualifications:\n- ${g.qualifications.join('\n- ')}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      if (formatted) setJdText(formatted);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'AI JD generation failed.');
+    } finally {
+      setAiGenerating(false);
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -96,13 +129,23 @@ export default function CreateJob() {
               </div>
             ) : (
               <div>
-                <Label htmlFor="jd_text">Job description text</Label>
+                <div className="flex items-center justify-between mb-1">
+                  <Label htmlFor="jd_text">Job description text (or brief prompt for AI)</Label>
+                  <button
+                    type="button"
+                    disabled={aiGenerating}
+                    onClick={handleAiGenerate}
+                    className="text-xs font-semibold text-rail hover:underline disabled:opacity-50"
+                  >
+                    {aiGenerating ? 'Generating…' : '✨ AI Generate / Improve JD'}
+                  </button>
+                </div>
                 <Textarea
                   id="jd_text"
                   rows={10}
                   value={jdText}
                   onChange={(e) => setJdText(e.target.value)}
-                  placeholder="We are hiring a Senior Backend Engineer…"
+                  placeholder="Paste a full JD, or type a brief prompt like 'Senior Python FastAPI Engineer with React and Docker' and click AI Generate…"
                 />
               </div>
             )}

@@ -36,6 +36,7 @@ consistency across route files matters more than any one file being clever):
 """
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from flask import Blueprint, jsonify, request
@@ -46,6 +47,7 @@ from agents.resume_screener import screen_resume
 from agents.question_generator import generate_interview_questions
 from utils.file_extractor import extract_text_from_file
 from utils.db import (
+    db,
     jobs_collection,
     candidates_collection,
     companies_collection,
@@ -522,11 +524,98 @@ def update_candidate_status(candidate_id):
     }), 200
 
 
+_bulk_executor = ThreadPoolExecutor(max_workers=2)
+
+
+def _process_extracted_resume(company: dict, job_id: str, job: dict, filename: str, extraction: dict) -> dict:
+    """Screens one extracted resume and persists candidate + resume hash."""
+    if not extraction["success"]:
+        return {"file_name": filename, "status": "failed", "error": extraction["message"]}
+
+    file_hash = extraction.get("file_hash", "")
+    if file_hash and resumes_collection.find_one({"org_id": company["company_id"], "job_id": job_id, "file_hash": file_hash}):
+        return {"file_name": filename, "status": "duplicate_skipped"}
+
+    base_name = (filename.rsplit(".", 1)[0] if "." in filename else filename).replace("_", " ").replace("-", " ").strip()
+    cand_name = base_name.title() or "Candidate"
+    cand_email = f"{re.sub(r'[^a-z0-9]+', '.', base_name.lower()).strip('.')}@candidate.local"
+
+    try:
+        screening_result = screen_resume(
+            required_skills=job.get("required_skills", []),
+            resume_text=extraction["text"],
+            min_experience_years=_parse_min_years(job.get("experience_required")),
+        )
+        interview_questions = generate_interview_questions(
+            job_title=job.get("job_title", ""),
+            matched_skills=screening_result.get("matched_skills", []),
+            missing_skills=screening_result.get("missing_skills", []),
+            reasoning=screening_result.get("reasoning", ""),
+        )
+    except Exception as e:
+        return {"file_name": filename, "status": "failed", "error": str(e)}
+
+    cand_doc = {
+        "company_id": company["company_id"],
+        "job_id": job_id,
+        "candidate_name": cand_name,
+        "candidate_email": cand_email,
+        "match_score": screening_result.get("match_score"),
+        "matched_skills": screening_result.get("matched_skills", []),
+        "preferred_skills_matched": screening_result.get("preferred_skills_matched", []),
+        "missing_skills": screening_result.get("missing_skills", []),
+        "evidence_quotes": screening_result.get("evidence_quotes", []),
+        "reasoning": screening_result.get("reasoning", ""),
+        "experience_match": screening_result.get("experience_match", ""),
+        "recommendation": screening_result.get("recommendation"),
+        "status": "screened",
+        "interview_questions": interview_questions,
+        "email_sent": False,
+        "resume_text": extraction["text"],
+        "handled_by_id": company.get("user_id", company["company_id"]),
+        "handled_by_name": company.get("company_name", "Recruiter"),
+        "handled_by_role": company.get("role", "recruiter"),
+        "created_at": datetime.now(timezone.utc),
+    }
+    ins = candidates_collection.insert_one(cand_doc)
+    resumes_collection.insert_one({
+        "org_id": company["company_id"],
+        "job_id": job_id,
+        "candidate_id": str(ins.inserted_id),
+        "file_name": filename,
+        "file_hash": file_hash,
+        "file_size": extraction.get("file_size", 0),
+        "extracted_text": extraction["text"],
+        "uploaded_at": datetime.now(timezone.utc),
+    })
+    jobs_collection.update_one({"_id": ObjectId(job_id)}, {"$inc": {"candidates_count": 1}})
+    return {
+        "file_name": filename,
+        "status": "screened",
+        "candidate_id": str(ins.inserted_id),
+        "match_score": cand_doc["match_score"],
+    }
+
+
+def _run_bulk_batch(batch_id: ObjectId, company: dict, job_id: str, job: dict, extracted_items: list) -> None:
+    results = []
+    for filename, extraction in extracted_items:
+        results.append(_process_extracted_resume(company, job_id, job, filename, extraction))
+        db["bulk_batches"].update_one(
+            {"_id": batch_id},
+            {"$set": {"results": results, "processed": len(results), "updated_at": datetime.now(timezone.utc)}},
+        )
+    db["bulk_batches"].update_one(
+        {"_id": batch_id},
+        {"$set": {"status": "completed", "results": results, "processed": len(results), "updated_at": datetime.now(timezone.utc)}},
+    )
+
+
 @candidates_bp.route("/jobs/<job_id>/resumes/bulk", methods=["POST"])
 @require_roles("hr_admin", "recruiter", "hiring_manager")
 def bulk_upload_resumes(job_id):
-    """Uploads and screens multiple resume files for a job in one request,
-    skipping duplicates by SHA-256 hash."""
+    """Uploads and screens multiple resume files for a job, using background execution
+    for batches > 2 files (or ?async=true) to avoid HTTP request timeouts."""
     company = get_current_company()
     if not ObjectId.is_valid(job_id):
         return jsonify({"error": "Invalid job ID"}), 400
@@ -539,73 +628,48 @@ def bulk_upload_resumes(job_id):
     if not files:
         return jsonify({"error": "Provide one or more resume files under 'files'"}), 400
 
-    results = []
-    for f in files:
-        extraction = extract_text_from_file(f)
-        if not extraction["success"]:
-            results.append({"file_name": getattr(f, "filename", "unknown"), "status": "failed", "error": extraction["message"]})
-            continue
+    extracted_items = [(getattr(f, "filename", "unknown"), extract_text_from_file(f)) for f in files]
+    run_async = request.args.get("async", "").lower() == "true" or len(extracted_items) > 2
 
-        file_hash = extraction.get("file_hash", "")
-        if file_hash and resumes_collection.find_one({"org_id": company["company_id"], "job_id": job_id, "file_hash": file_hash}):
-            results.append({"file_name": f.filename, "status": "duplicate_skipped"})
-            continue
-
-        base_name = (f.filename.rsplit(".", 1)[0] if "." in f.filename else f.filename).replace("_", " ").replace("-", " ").strip()
-        cand_name = base_name.title() or "Candidate"
-        cand_email = f"{re.sub(r'[^a-z0-9]+', '.', base_name.lower()).strip('.')}@candidate.local"
-
-        try:
-            screening_result = screen_resume(
-                required_skills=job.get("required_skills", []),
-                resume_text=extraction["text"],
-                min_experience_years=_parse_min_years(job.get("experience_required")),
-            )
-            interview_questions = generate_interview_questions(
-                job_title=job.get("job_title", ""),
-                matched_skills=screening_result.get("matched_skills", []),
-                missing_skills=screening_result.get("missing_skills", []),
-                reasoning=screening_result.get("reasoning", ""),
-            )
-        except Exception as e:
-            results.append({"file_name": f.filename, "status": "failed", "error": str(e)})
-            continue
-
-        cand_doc = {
-            "company_id": company["company_id"],
-            "job_id": job_id,
-            "candidate_name": cand_name,
-            "candidate_email": cand_email,
-            "match_score": screening_result.get("match_score"),
-            "matched_skills": screening_result.get("matched_skills", []),
-            "missing_skills": screening_result.get("missing_skills", []),
-            "recommendation": screening_result.get("recommendation"),
-            "status": "screened",
-            "interview_questions": interview_questions,
-            "email_sent": False,
-            "resume_text": extraction["text"],
-            "created_at": datetime.now(timezone.utc),
-        }
-        ins = candidates_collection.insert_one(cand_doc)
-        resumes_collection.insert_one({
+    if run_async:
+        batch_doc = {
             "org_id": company["company_id"],
             "job_id": job_id,
-            "candidate_id": str(ins.inserted_id),
-            "file_name": f.filename,
-            "file_hash": file_hash,
-            "file_size": extraction.get("file_size", 0),
-            "extracted_text": extraction["text"],
-            "uploaded_at": datetime.now(timezone.utc),
-        })
-        jobs_collection.update_one({"_id": ObjectId(job_id)}, {"$inc": {"candidates_count": 1}})
-        results.append({
-            "file_name": f.filename,
-            "status": "screened",
-            "candidate_id": str(ins.inserted_id),
-            "match_score": cand_doc["match_score"],
-        })
+            "status": "processing",
+            "total": len(extracted_items),
+            "processed": 0,
+            "results": [],
+            "created_at": datetime.now(timezone.utc),
+            "updated_at": datetime.now(timezone.utc),
+        }
+        ins = db["bulk_batches"].insert_one(batch_doc)
+        _bulk_executor.submit(_run_bulk_batch, ins.inserted_id, company, job_id, job, extracted_items)
+        return jsonify({
+            "batch_id": str(ins.inserted_id),
+            "status": "processing",
+            "total": len(extracted_items),
+        }), 202
 
-    return jsonify({"results": results, "processed": len(results)}), 200
+    results = [_process_extracted_resume(company, job_id, job, fn, ex) for fn, ex in extracted_items]
+    return jsonify({"results": results, "processed": len(results), "status": "completed"}), 200
+
+
+@candidates_bp.route("/jobs/<job_id>/resumes/bulk/<batch_id>", methods=["GET"])
+@require_roles("hr_admin", "recruiter", "hiring_manager")
+def get_bulk_batch_status(job_id, batch_id):
+    company = get_current_company()
+    if not ObjectId.is_valid(batch_id):
+        return jsonify({"error": "Invalid batch ID"}), 400
+    batch = db["bulk_batches"].find_one({"_id": ObjectId(batch_id), "org_id": company["company_id"], "job_id": job_id})
+    if not batch:
+        return jsonify({"error": "Batch not found"}), 404
+    return jsonify({
+        "batch_id": str(batch["_id"]),
+        "status": batch.get("status", "processing"),
+        "total": batch.get("total", 0),
+        "processed": batch.get("processed", 0),
+        "results": batch.get("results", []),
+    }), 200
 
 
 @candidates_bp.route("/candidates/<candidate_id>/notes", methods=["PATCH"])

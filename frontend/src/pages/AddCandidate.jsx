@@ -32,7 +32,16 @@ export default function AddCandidate() {
       const formData = new FormData();
       bulkFiles.forEach((f) => formData.append('files', f));
       const data = await api.bulkUploadResumes(jobId, formData);
-      setBulkResults(data.results || []);
+      if (data.batch_id && data.status === 'processing') {
+        let current = data;
+        while (current.status === 'processing') {
+          await new Promise((r) => setTimeout(r, 1500));
+          current = await api.getBulkBatchStatus(jobId, data.batch_id);
+          setBulkResults(current.results || []);
+        }
+      } else {
+        setBulkResults(data.results || []);
+      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Bulk resume screening failed.');
     } finally {
