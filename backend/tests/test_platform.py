@@ -49,6 +49,7 @@ class TalentNodePlatformTests(unittest.TestCase):
                 "job_id": str(demo_job_id),
                 "candidate_name": "Arjun Sharma",
                 "candidate_email": "arjun.sharma@example.com",
+                "resume_text": "Senior Python Developer with 6+ years experience in FastAPI, React, Docker, and SQL.",
                 "match_score": 94,
                 "matched_skills": ["Python", "FastAPI", "React"],
                 "missing_skills": [],
