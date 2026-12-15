@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, useNavigate, Link } from 'react-router-dom';
+import { Trash2 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import AppShell from '../components/AppShell';
 import Loading from '../components/Loading';
@@ -11,9 +12,23 @@ import { Button } from '../components/Field';
 
 export default function JobDetail() {
   const { jobId } = useParams();
+  const navigate = useNavigate();
   const [job, setJob] = useState(null);
   const [candidates, setCandidates] = useState(null);
   const [error, setError] = useState('');
+  const [deleting, setDeleting] = useState(false);
+
+  const handleDelete = async () => {
+    if (!window.confirm(`Delete "${job?.job_title}"? This action cannot be undone.`)) return;
+    setDeleting(true);
+    try {
+      await api.deleteJob(jobId);
+      navigate('/dashboard');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not delete this job.');
+      setDeleting(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -66,9 +81,20 @@ export default function JobDetail() {
             {job.seniority_level} · {job.employment_type} · {job.location} · {job.min_experience_years}+ yrs
           </p>
         </div>
-        <Link to={`/jobs/${jobId}/candidates/new`}>
-          <Button>+ Add candidate</Button>
-        </Link>
+        <div className="flex items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleDelete}
+            disabled={deleting}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition-colors disabled:opacity-50"
+          >
+            <Trash2 size={14} />
+            {deleting ? 'Deleting…' : 'Delete job'}
+          </button>
+          <Link to={`/jobs/${jobId}/candidates/new`}>
+            <Button>+ Add candidate</Button>
+          </Link>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

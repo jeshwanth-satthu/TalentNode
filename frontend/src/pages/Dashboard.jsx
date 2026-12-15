@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Trash2 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import AppShell from '../components/AppShell';
 import Loading from '../components/Loading';
@@ -11,6 +12,22 @@ import { Button } from '../components/Field';
 export default function Dashboard() {
   const [jobs, setJobs] = useState(null);
   const [error, setError] = useState('');
+  const [deletingId, setDeletingId] = useState(null);
+
+  const handleDeleteJob = async (e, job) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!window.confirm(`Delete "${job.job_title}"? This action cannot be undone.`)) return;
+    setDeletingId(job._id);
+    try {
+      await api.deleteJob(job._id);
+      setJobs((prev) => (prev ? prev.filter((j) => j._id !== job._id) : prev));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not delete job.');
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -65,7 +82,18 @@ export default function Dashboard() {
             >
               <div className="flex items-start justify-between gap-2">
                 <h3 className="font-display font-semibold text-ink leading-snug">{job.job_title}</h3>
-                <StatusPill status={job.status} />
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <StatusPill status={job.status} />
+                  <button
+                    type="button"
+                    onClick={(e) => handleDeleteJob(e, job)}
+                    disabled={deletingId === job._id}
+                    title="Delete job"
+                    className="p-1.5 rounded-md text-slate hover:text-rose-600 hover:bg-rose-50 transition-colors disabled:opacity-50"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
               </div>
               <p className="text-xs text-slate mt-1.5">{job.seniority_level} · {job.location}</p>
               <div className="flex items-center gap-4 mt-4 pt-4 border-t border-border-soft">
