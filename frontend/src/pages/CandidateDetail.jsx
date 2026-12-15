@@ -123,6 +123,9 @@ export default function CandidateDetail() {
   const { candidateId } = useParams();
   const [candidate, setCandidate] = useState(null);
   const [error, setError] = useState('');
+  const [wfState, setWfState] = useState(null);
+  const [wfBusy, setWfBusy] = useState(false);
+  const [wfError, setWfError] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -158,9 +161,6 @@ export default function CandidateDetail() {
   }
 
   const hasEvaluation = candidate.average_interview_score !== undefined && candidate.average_interview_score !== null;
-  const [wfState, setWfState] = useState(null);
-  const [wfBusy, setWfBusy] = useState(false);
-  const [wfError, setWfError] = useState('');
 
   const refreshCandidate = async () => {
     const fresh = await api.getCandidate(candidateId);
