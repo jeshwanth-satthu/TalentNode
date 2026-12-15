@@ -375,7 +375,7 @@ export default function PipelineOverview() {
 
       const res = await api.completeInterview(candidate._id, { qa_pairs: qaPairs });
       setNotice(
-        `Agent 5 evaluated answers (${Math.round(res.average_interview_score)}/100). Agent 7 scheduled next step: ${res.next_step}.`
+        `Agent 5 evaluated answers (${Math.round(res.average_interview_score)}/100). Advisory next step: ${res.advisory_next_step || res.next_step || 'Pending HR Review'}.`
       );
       setTimeout(() => setNotice(''), 5000);
       loadPipeline();
