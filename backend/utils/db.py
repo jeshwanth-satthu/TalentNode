@@ -9,8 +9,13 @@ import certifi
 
 # One connection for the whole app (singleton pattern)
 try:
-    client = MongoClient(Config.MONGODB_URI, tlsCAFile=certifi.where(), serverSelectionTimeoutMS=5000)
-    client.admin.command("ping")
+    try:
+        client = MongoClient(Config.MONGODB_URI, tlsCAFile=certifi.where(), serverSelectionTimeoutMS=10000)
+        client.admin.command("ping")
+    except Exception:
+        # Fallback to system CA bundle if certifi triggers an OpenSSL/TLS alert on newer Python runtimes
+        client = MongoClient(Config.MONGODB_URI, serverSelectionTimeoutMS=10000)
+        client.admin.command("ping")
     db = client[Config.DB_NAME]
     print(f"[INFO] Connected to MongoDB: {Config.DB_NAME}")
 except Exception as e:
